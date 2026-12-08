@@ -1,135 +1,51 @@
 # Jet Force Gemini NX
 
-Unofficial Nintendo Switch homebrew port of
+## What it is
+
+Jet Force Gemini NX is an unofficial Nintendo Switch homebrew port of
 [Jet Force Gemini](https://en.wikipedia.org/wiki/Jet_Force_Gemini)
-(N64, NTSC-U). This repository is **the Horizon NRO only**. The PC recomp
-([VibinToast/JetForceGemini-Recompiled](https://github.com/vibintoast/jetforcegemini-recompiled),
-RT64 / RmlUi / launcher) stays in the tree where you already play it.
+(N64, NTSC-U). The game's MIPS is translated to C ahead of time by
+[N64Recomp](https://github.com/N64Recomp/N64Recomp), the N64 system it runs on is
+reimplemented natively by [N64ModernRuntime](https://github.com/VibinToast/N64ModernRuntime),
+and graphics are drawn with [GLideN64](https://github.com/gonetz/GLideN64)
+on Mesa/EGL OpenGL. There is no CPU emulation.
 
-The game's MIPS is translated to C ahead of time by
-[N64Recomp](https://github.com/N64Recomp/N64Recomp). The N64 system it runs on
-is reimplemented natively by
-[N64ModernRuntime](https://github.com/VibinToast/N64ModernRuntime)
-(pinned to the same commit as the PC tree:
-`3e612160d99a4833c74213724377feabf9513ac6`, `jfg-studio-phase0`). Graphics
-are drawn with [GLideN64](https://github.com/gonetz/GLideN64) on Mesa/EGL
-OpenGL (GL 3.3 core). There is no CPU emulation.
-
-This is **Family A** (N64ModernRuntime `recomp::start(const Configuration&)`).
-It is not the TK22-26 / `native_boot` tree. Do not mix the two.
+It is a port of the PC project
+[Jet Force Gemini: Recompiled](https://github.com/vibintoast/jetforcegemini-recompiled).
+The game code is the same; what changes is everything around it: GLideN64 instead of RT64
+(Vulkan / D3D12 / Metal), the Horizon OS layer, and the threading model. RmlUi, live recomp,
+mods, and the PC launcher are not in this tree.
 
 **This repository and its releases do not contain a ROM, RecompiledFuncs, or
-other game assets.** You supply the original USA cart dump. The generated C
-corpus is bind-mounted from the PC recomp at build time
-(`CODEGEN_POLICY=host-only`); it is never committed.
+other game assets.** You supply the original USA cart dump.
 
-## Status (Phase 8)
+## Status
 
-Phase 8 is **performance**. Phase 7 (NX Options / widescreen) is **not** in
-this tree. With a valid NTSC-U dump and title override, the NRO reaches
-`recomp::start`, maps ~1024 MiB, boots `jfg-us`, and GLideN64 draws the
-game (F3DJFG / CRC `bde9d1fb`, GL 3.3 core). Player 1 uses a fixed NSO map
-(Joy-Con / Pro). SDL pushes stereo F32 at **48 kHz**. Cart save is
-**128 KiB FlashRAM** at `saves/jfg-us.bin` — the same blob as the PC
-VibinToast build, not a Controller Pak. The game ticks at **30 fps**. There
-is **no Clock Profile** and no FPS overlay. The NRO tries APM Docked GPU in
-handheld; if the log is not `0x0` or measured clocks do not change, **that
-path is a no-op** — use [sys-clk](https://github.com/retronx-team/sys-clk)
-**1785 / 768 / 1600** ([Performance](#performance)). **HOME** is still the
-only way to leave the NRO and flushes the save thread; **Plus** pauses and
-does not quit.
+The game plays on Switch with a valid NTSC-U dump and title override: GLideN64
+picture, NSO pad (remappable), 48 kHz audio, and 128 KiB FlashRAM saves that
+match the PC VibinToast build. That is with **Clock Profile** 1 (Docked GPU,
+the default) or [sys-clk](https://github.com/retronx-team/sys-clk) if APM does
+not stick; see [Performance](#performance).
 
-| Phase | What you should see |
-|---|---|
-| 1 | Black screen + `send_dl` / `update_screen` in the log (done) |
-| 3 | GLideN64 picture; shader cache on SD (done) |
-| 4 | Real pad (NSO map, P1); HOME exits, Plus pauses (done) |
-| 5 | SDL audio at 48 kHz; intro / BGM / SFX (done) |
-| 6 | FlashRAM 128 KiB `saves/jfg-us.bin`; HOME flushes (done) |
-| 7 | NX Options / widescreen |
-| **8 — this tree** | pin gfx=2 / game=1 / audio=0; VI vblank; APM may be no-op; 30 fps |
-
-## Controls (printed Switch labels)
-
-Player 1 only. The map matches Nintendo Switch Online N64 and **cannot be
-rebound** in this phase. Names below are the letters **printed on the
-Joy-Con / Pro Controller**, not Xbox / SDL names. The south face button is
-**B**; that is N64 A. The east face button is **A**; that is **not** N64 A.
-
-| Printed on the pad | N64 |
-|---|---|
-| **B** (south) | A |
-| **Y** (west) | B |
-| **A** (east) | unused (not N64 A) |
-| ZL | Z |
-| L | L |
-| R or ZR | R |
-| Plus | Start (pause) |
-| Left stick | Analog stick |
-| Right stick | C buttons |
-| D-pad | D-pad |
-| HOME | Exit the NRO (save thread flushes) |
-| Minus + Plus | Not Start (reserved; no menu yet) |
-
-**HOME** leaves the game NRO and flushes the save. **Plus** pauses. The
-hello probe is different: **Plus still exits** `jetforcegemini_hello.nro`.
-
-## Performance
-
-The game stays at **30 fps**. There is no FPS overlay and no widescreen.
-
-Threads are pinned on Horizon: **Gfx Thread** on core **2**, game / VI / SP
-/ timer on core **1**, main and SDL audio on core **0**. SDL audio stays off
-the GLideN64 core — sharing core 2 starved the mixer (~25.6k of 48k). The
-VI thread waits on display vblank (`VI pacing: display vsync` once in the
-log). If vi refused the Event, pacing falls back to the runtime timer
-(`VI pacing: timer`) and Mesa still presents with
-`SDL_GL_SetSwapInterval(1)`.
-
-**There is no Clock Profile.** That belongs to NX Options (phase 7), which
-is not in this tree. On handheld with focus the NRO tries APM Docked GPU
-(`0x00010001`, 768 MHz; fallback `0x92220007`). The log line is
-`perf: apm docked GPU (0x…)`. If that result is not `0x0`, or measured
-clocks do not change, **the in-process path is a no-op**. Clocks are
-released on HOME / focus loss.
-
-The playable profile **today** is
-[sys-clk](https://github.com/retronx-team/sys-clk) (or an equivalent clock
-tool):
-
-| Clock | Value |
-|---|---|
-| CPU | 1785 MHz |
-| GPU | 768 MHz |
-| Memory | 1600 MHz |
-
-Those are the Goemon numbers. JFG may need the same — measure on handheld.
-
-If the game only runs well **standing still**, do not reach for more
-overclock first. Confirm `ThreadedVideo` is off, copy-depth is off
-(`EnableCopyDepthToRDRAM=0`), and VI pacing is `display vsync` (or `timer`
-if vi refused). Camera motion under 10 fps with those already off is a bug,
-not the first place to add more OC.
+The game ticks at its original **30 fps**. There is no 60 fps interpolation.
+**4:3** is the default picture. **16:9** fills the screen after Restart and may
+stretch; this port has no FOV patches. Clock Profile **2 / 3** are a no-op.
+Details under [Known issues](#known-issues).
 
 ## What you need
 
 - **A Switch running custom firmware** (Atmosphère) with the Homebrew Menu.
-- **Your own Jet Force Gemini (USA) dump.** It is the only version accepted
-  in this phase.
-- **Handheld clocks (playable today):** [sys-clk](https://github.com/retronx-team/sys-clk)
-  CPU **1785** / GPU **768** / MEM **1600**. The NRO tries APM Docked GPU
-  in-process; that path is often a **no-op**. There is no Clock Profile
-  (phase 7). See [Performance](#performance).
+- **Your own Jet Force Gemini (USA) dump.** It is the only version accepted.
 
 | Check | Value |
 |---|---|
-| Region | USA (NTSC-U) |
+| Region / serial | USA, `NJFE` |
 | Game id | `jfg-us` |
 | Internal name | `JET FORCE GEMINI    ` (20 characters, trailing spaces) |
 | Cart dump size | ~32 MiB |
+| SHA-1 (`.z64`, big-endian) | `493ced9008dbe932d6e91179b68e8630cf23a023` |
 | XXH3 (what the NRO checks) | `0x44830C263C2DE108` |
-| SHA-1 (same `.z64`) | `493ced9008dbe932d6e91179b68e8630cf23a023` |
-| Save type | Flashram, 128 KiB (`saves/jfg-us.bin`) |
+| Save type | FlashRAM, 128 KiB (`saves/jfg-us.bin`) |
 
 To check a `.z64` dump:
 
@@ -149,11 +65,11 @@ certutil -hashfile "Jet Force Gemini (USA).z64" SHA1
 The SHA-1 and XXH3 above are for the **big-endian `.z64`**. Dumps named `.n64`
 or `.v64` are the same game with swapped bytes, so their hashes differ; the
 first boot converts them. Do **not** use a decompressed image from PC codegen.
-Prelink (`jfg_prelink_rom`) runs in RAM on every boot. A dump whose size or
-hash fails is rejected.
+Prelink (`jfg_prelink_rom`) runs in RAM on every boot.
 
-The NRO itself verifies **XXH3** (and the internal name), not SHA-1. SHA-1 is
-documented so you can confirm the dump before copying it to the SD card.
+The SHA-1 is the dump
+[Jet Force Gemini: Recompiled](https://github.com/vibintoast/jetforcegemini-recompiled)
+documents. The NRO itself verifies **XXH3** (and the internal name), not SHA-1.
 
 ## Install on the Switch
 
@@ -169,12 +85,11 @@ sdmc:/switch/jetforcegemini-nx/
 ├── <any-name>.z64            # original USA dump (not a decompressed codegen file)
 └── (created by the game)
     ├── jfg-us.z64            # canonical copy, written on first boot
-    ├── shaders/              # GLideN64 combiner cache (after ~10 s of play)
+    ├── nx_options.txt
+    ├── shaders/
     ├── saves/
-    │   ├── jfg-us.bin        # 128 KiB FlashRAM (created on first save)
-    │   └── jfg-us.bin.bak    # previous flush (after a second write)
-    ├── jetforcegemini.log
-    └── jetforcegemini.prev.log
+    │   └── jfg-us.bin
+    └── jetforcegemini.log
 ```
 
 Put the SD card in the computer (or mount it over USB with hekate's
@@ -183,99 +98,176 @@ Put the SD card in the computer (or mount it over USB with hekate's
 A host build also stages the NRO at
 `sdmc-staging/switch/jetforcegemini-nx/` next to this repo.
 
-### Title override (required)
+### Start the game
 
 Open the Homebrew Menu **in title / application mode**: from the HOME menu,
 **hold R** while launching any installed game, then pick
 **Jet Force Gemini NX**.
 
 Launching from the **Album** (applet mode) only gets about 400 MB. This port
-uses **512 MiB** of RDRAM inside a **1024 MiB** mapping (`allocation_size`
-covers `jfg_on_init` → `map_hardware()` KSEG1 up to `0xB0000000`). Applet
-mode will not run.
+allocates **512 MiB** of RDRAM, so applet mode will not run.
 
 ### First boot
 
 At the first start the dump is validated (internal name + XXH3) and stored as
-`jfg-us.z64` in the same folder. Later boots use that copy.
+`jfg-us.z64` in the same folder. Later boots use that copy. A missing ROM logs
+`Copy the NTSC-U dump (.z64) to sdmc:/switch/jetforcegemini-nx/` and exits.
+A wrong version logs `wrong version / not NTSC-U` and exits without crashing.
+Shader cache, saves, and `nx_options.txt` are created as needed.
 
-- No ROM: the NRO logs
-  `Copy the NTSC-U dump (.z64) to sdmc:/switch/jetforcegemini-nx/`
-  and exits without calling `recomp::start`.
-- Wrong dump: `wrong version / not NTSC-U` plus the expected XXH3 / SHA-1,
-  then a clean `EXIT_FAILURE`.
-- Valid dump: log lines for `recomp::start`, mmap ~1024 MiB, RDRAM 512 MiB,
-  `jfg-us`, VidExt GL **3.3+ core** (not ES 2), F3DJFG / CRC `bde9d1fb`,
-  then `ProcessDList` / `update_screen` **with a picture on screen**. Intro,
-  BGM, and SFX should play at the right pitch without cutting out. Shader
-  files appear under `sdmc:/switch/jetforcegemini-nx/shaders/` after about
-  10 seconds of swap. A black screen is no longer success. After an
-  in-game save, `saves/jfg-us.bin` is **131072** bytes. The log should
-  also show `thread pin name=Gfx Thread core=2`, `VI Thread core=1`,
-  `VI pacing: display vsync` (or `timer` if vi refused), and
-  `perf: apm docked GPU (0x…)`. The game stays at **30 fps**.
+### Saves, settings and updates
 
-**HOME** is the only exit from the game NRO and flushes the save thread.
-**Plus** pauses and does not quit. The hello probe still exits on Plus.
-
-Each run writes `jetforcegemini.log`; the previous run is kept as
-`jetforcegemini.prev.log`.
-
-### Saves
-
-Cart save is **128 KiB FlashRAM** (`sdmc:/switch/jetforcegemini-nx/saves/jfg-us.bin`).
-The cart has no EEPROM or SRAM. This is **not** Goemon's Controller Pak
-layout (`mnsg.us.bin`) — do not copy that file here.
-
-The file is the same blob the PC [VibinToast](https://github.com/vibintoast/jetforcegemini-recompiled)
-build writes next to the executable as `saves/jfg-us.bin` (not `.fla`).
-Copy the `saves/` folder either way to move slots between Switch and PC.
-
-In-game: pause, then **ZL** (N64 Z), or wait for the host auto-save.
-**HOME** does the final flush. A second write also leaves `jfg-us.bin.bak`.
-
-PC host extras `_tribals.bin`, `_worlds.json`, and `_area.bin` are **not**
-the cart save and are unused in this phase.
-
-To update, replace only `jetforcegemini-nx.nro`. Saves and the stored ROM
-stay.
+- Saves: `sdmc:/switch/jetforcegemini-nx/saves/jfg-us.bin` (128 KiB FlashRAM,
+  the same `.bin` as the PC port, not `.fla` and not Goemon's Controller Pak).
+  Copy the `saves/` folder either way to move slots between Switch and PC.
+  A second flush also leaves `jfg-us.bin.bak`. In-game: pause, then **ZL**
+  (N64 Z), or wait for the host auto-save. **HOME** does the final flush.
+- Settings from NX Options: `nx_options.txt`, written when the menu closes,
+  and also before Quit or Restart.
+- To update, replace only `jetforcegemini-nx.nro`. Saves, settings, and the
+  stored ROM stay.
+- Each run writes `jetforcegemini.log`; the previous run is kept as
+  `jetforcegemini.prev.log`.
 
 ### Troubleshooting
 
-- **"Copy the NTSC-U dump…"**: put a `.z64` / `.n64` / `.v64` in
-  `sdmc:/switch/jetforcegemini-nx/`.
-- **`wrong version / not NTSC-U`**: the file is not the USA cart in the table
+- **"Copy the NTSC-U dump…"** / `wrong version / not NTSC-U`: the ROM must be
+  in `sdmc:/switch/jetforcegemini-nx/` and be the USA version in the table
   above. Check the SHA-1 of the `.z64`. Do not use a decompressed codegen ROM.
-- **Crash or hang at the start / not enough RAM**: Homebrew Menu must be
-  opened in title mode (hold **R** while starting a game), **not** from the
-  Album. Title override is still required now that GLideN64 is linked.
-- **Black screen / no picture**: confirm title override, then the log:
-  `VidExt GL` must report **3.3+ core** (not ES 2), and the microcode must
-  be F3DJFG (`bde9d1fb`) without a flood of `UNKNOWN GBI`. Shader files
-  should appear in `sdmc:/switch/jetforcegemini-nx/shaders/` after ~10 s.
-- **Silence, high pitch, or dropouts**: intro, BGM, and SFX should be
-  recognizable. The log should show `audio init device=…` at 48000 Hz /
-  1024 frames, then `audio set_frequency` and `audio queue_samples` with
-  `queued_us` rising and falling. A failed audio init exits the NRO; it
-  does not continue muted. SDL audio is pinned off core 2 (`thread pin
-  name=Gfx Thread core=2`, game / VI on core 1).
-- **Smooth only when standing still**: do not add more OC first. The seed
-  keeps `ThreadedVideo=false` and `EnableCopyDepthToRDRAM=0`; the log
-  should show `VI pacing: display vsync` (or `timer` if vi refused — SDL
-  present still vsyncs). Camera motion under 10 fps with those already off
-  is a bug, not a missing overclock.
-- **Clocks did not rise / `perf: apm docked GPU` is not `0x0`**: the
-  in-process APM path is a no-op on that firmware. There is no Clock
-  Profile in this build (phase 7). Use sys-clk **1785 / 768 / 1600**
+- **Crash or black screen at the start**: make sure the Homebrew Menu was
+  opened in title mode (hold **R** while starting a game), not from the Album.
+- **16:9 did not fill / still 4:3**: aspect ratio and resolution apply only
+  after **Restart** (or HOME and relaunch). 16:9 fills 1280×720; the picture
+  **may stretch** — see [Known issues](#known-issues).
+- **Clocks did not rise**: Clock Profile 1 may be a no-op on that firmware;
+  2 / 3 never apply clocks. Use sys-clk **1785 / 768 / 1600**
   ([Performance](#performance)).
-- **Save slot missing after a write**: the log should show
-  `save init path=…/saves/jfg-us.bin size=131072`, then `save wrote …`
-  on an in-game save, `shutdown: join saving thread` on HOME, and
-  `save loaded …` on the next boot. The file must be **131072** bytes.
-  A failed write logs `save write failed` (not only a message box).
-  This is FlashRAM, not Goemon's Pak layout.
 - Logs: attach `jetforcegemini.log` and `jetforcegemini.prev.log` when you
   open an issue.
+
+## Controls
+
+SDL reports face buttons by position, not by the label printed on the
+controller. The south button (labeled **B**) is N64 A, and the west button
+(labeled **Y**) is N64 B. Switch A and X have no N64 face button in the
+default map. Pad 0 always reports connected. The table is the default; remap
+on the **Controller bindings** tab in NX Options. NX Options always uses
+printed **A** to confirm and **B** to go back, independent of the game map.
+**R** is still **R** or **ZR** by default.
+
+This is the original 1999 layout. Dual-stick from the PC port is not in this
+NRO.
+
+| Switch | N64 | In Jet Force Gemini |
+|---|---|---|
+| B | A | fire; confirm in the game's menus |
+| Y | B | jetpack |
+| ZL | Z | sniper zoom / first-person view |
+| L | L | unused in vanilla |
+| R **or** ZR | R | aim: hold R and tilt the left stick to move the reticle; C then moves the character |
+| Plus | Start | **pause — does not exit** |
+| Left stick | analog | move; hold R to aim with the stick |
+| Right stick ≥ 0.5 | C-Up / C-Down / C-Left / C-Right | **C-Up = jump**, **C-Down = crouch**, **C-Left / C-Right = sidestep**. With R held, C moves the character (sniper zoom on C-Up). |
+| D-pad | D-pad | unused in vanilla |
+| HOME | quit | the only way to leave besides Quit in NX Options; the save thread flushes on exit |
+| Minus+Plus together | Start filtered | **NX Options**; the game sees a neutral pad until every button is up after close |
+
+## Options
+
+Press **Minus and Plus** together while playing to open **NX Options**. Plus
+alone still pauses and does not open the menu. The combo does not pause.
+Printed **A** confirms and **B** backs out, then closes. **L** / **R** switch
+between the **Settings** and **Controller bindings** tabs. Help / Quit /
+Restart / Close sit on the top bar. Restart is enabled when the homebrew
+loader supports `envSetNextLoad` (title override from the Homebrew Menu
+does). The game keeps running (audio included); only the pad is held.
+
+Master volume, rumble, menu theme / opacity / size, Show FPS, and Clock
+Profile apply at once. Aspect ratio and internal resolution apply on the next
+start (Restart in the menu, or HOME and relaunch).
+
+| Section | What you'll find there |
+|---|---|
+| **Display** | **4:3** (default, original framing with black bars) or **16:9** (fills 1280×720 after Restart; may stretch); internal resolution **2×** (640×480, default) or **3×** (960×720) |
+| **Overlays** | Show FPS (presents per second, not game ticks) |
+| **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
+| **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
+| **Controls** | Rumble. No Analog Camera; no dual-stick. |
+| **Menu** | Orange or gray theme, opacity, size |
+
+The table is the **Settings** tab. The **Controller bindings** tab remaps
+each N64 button to one or two Switch sources (printed labels) and has Reset
+to Default; it is not the Settings **Controls** section above.
+
+The game ticks at its original **30 fps**. There is no interpolated extra
+picture.
+
+**4:3** keeps black bars on the 1280×720 screen. **16:9** after Restart
+**fills** that screen (no pillarbox). This game has **no** patches that open
+FOV inside GLideN64; the extra world on PC is RT64 Expand. Force 16:9 without
+that fills the screen and **may stretch** the internal 4:3 picture.
+
+## Performance
+
+NX Options **Performance → Clock Profile** while the game has focus:
+
+| Value | Menu label | What this NRO does |
+|---|---|---|
+| 0 | Console Default | No APM. Horizon keeps its own clocks. |
+| 1 | Docked GPU in Handheld (default) | APM Docked GPU in handheld (`0x00010001`, 768 MHz). Docked already runs at docked clocks. |
+| 2 | Horizon OC Docked Clocks | **No-op.** Use sys-clk. |
+| 3 | CPU Boost (Horizon OC) | **No-op.** Use sys-clk. |
+
+If profile 1's result is not `0x0`, or measured clocks do not change, **the
+in-process APM path is a no-op** on that firmware. Use
+[sys-clk](https://github.com/retronx-team/sys-clk) (or an equivalent clock
+tool):
+
+| Clock | Value |
+|---|---|
+| CPU | 1785 MHz |
+| GPU | 768 MHz |
+| Memory | 1600 MHz |
+
+Those are the same numbers as [Goemon64Recomp-NX](https://github.com/guiwege/goemon64recomp-nx).
+Measure on handheld; there may be headroom to run lower later.
+
+If the game only runs well **standing still**, do not add more overclock
+first. `ThreadedVideo` and copy-depth are already off. Camera motion under
+10 fps with those off is a bug, not a missing OC.
+
+## Known issues
+
+- **16:9:** fills the screen after Restart, but **may stretch** the 4:3
+  picture. This NRO has no FOV patches and does not use GLideN64
+  `AspectRatio=3`.
+- **Frame rate:** original **30 fps** only. There is no 60 fps interpolation.
+- **NX Options → Performance → Clock Profile 2 / 3:** stored, but they do not
+  change clocks. Profile 1 may also be a no-op depending on firmware. Use
+  sys-clk as above.
+- **Audio:** one Master volume. Music and SFX cannot be set apart.
+- **Controls:** no dual-stick and no analog camera from the PC port.
+
+## Acknowledgements
+
+This port exists because of other people's work. In particular (a
+non-exhaustive list):
+
+- [Jet Force Gemini: Recompiled](https://github.com/vibintoast/jetforcegemini-recompiled) ([VibinToast](https://github.com/vibintoast)) — the PC recompilation this Switch port is built from.
+- [N64Recomp](https://github.com/N64Recomp/N64Recomp) — static MIPS-to-C translation; no CPU emulator.
+- [Zelda 64: Recompiled](https://github.com/Zelda64Recomp/Zelda64Recomp) — the project that proved N64Recomp + a native runtime as a way to ship N64 games on modern hardware.
+- [N64ModernRuntime](https://github.com/VibinToast/N64ModernRuntime) (`jfg-studio-phase0`) — native libultra/runtime used here.
+- [GLideN64](https://github.com/gonetz/GLideN64) ([gonetz](https://github.com/gonetz) and contributors) — OpenGL N64 renderer this NRO links.
+- [Dear ImGui](https://github.com/ocornut/imgui) ([Omar Cornut](https://github.com/ocornut)) — NX Options UI.
+- [Goemon64Recomp-NX](https://github.com/guiwege/goemon64recomp-nx) — Horizon layer, GLideN64 VidExt, and NX Options shell this port follows.
+- Harbour Masters ports (e.g. [2ship2harkinian](https://github.com/HarbourMasters/2ship2harkinian)) — layout of the in-game settings / bindings menu this NX Options screen follows.
+- [DK64Recomp-NX](https://github.com/Trinalord777/DK64Recomp-NX) — Switch homebrew pattern of a recomp game + static GLideN64 on Mesa/EGL.
+- [libnx](https://github.com/switchbrew/libnx) / [switchbrew](https://github.com/switchbrew), [devkitPro](https://devkitpro.org/), [SDL2](https://github.com/libsdl-org/SDL), and [Mesa](https://www.mesa3d.org/) (EGL/OpenGL through the Switch portlibs) — the Horizon toolchain and window/GL stack.
+- [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) — custom firmware this homebrew runs on.
+- [sys-clk](https://github.com/retronx-team/sys-clk) — overclock profiles when Clock Profile 1 does not stick. [Horizon OC](https://github.com/Horizon-OC/Horizon-OC) is the other clock tool the menu text still mentions.
+
+None of the above implies affiliation or endorsement. Rare, Microsoft, and
+Nintendo own the game and the hardware; see [Disclaimer](#disclaimer).
 
 ## Building
 
@@ -287,56 +279,47 @@ builds image `jetforcegemini-nx-switch-sdk:20260219` from
 `switch-cmake`).
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/guiwege/jetforcegemini-nx.git
 cd jetforcegemini-nx
 git submodule update --init --recursive lib/N64ModernRuntime
 git submodule update --init lib/GLideN64
+git submodule update --init lib/imgui
 ```
 
-### Hello (no corpus, no N64MR)
-
-Validates Docker, libnx, and SDL/GLES2. Teal clear = application / title
-override; orange = applet (Album). **Plus still exits the probe** — unlike
-the game NRO, where Plus pauses and HOME exits.
-
-```bash
-./scripts/build-nro.sh hello
-```
-
-Produces `jetforcegemini_hello.nro`. On the Switch the nxlink/SD log
-(`jetforcegemini.log`) includes **applet type**. Hello does not apply the
-N64MR or GLideN64 patches and does not need `RecompiledFuncs`.
-
-### Game NRO
-
-**`CODEGEN_POLICY=host-only`.** Docker does not run N64Recomp and does not
-copy a ROM. It bind-mounts `RecompiledFuncs/` (including `jfg_wrapped.c` and
-`recomp_overlays.inl`) and `rsp/aspMain.cpp` from the PC recomp tree. There
-is no `RecompiledPatches/` for this game (wrappers live in `jfg_wrapped.c`).
-
-Point `JFG_PC_RECOMP` at that PC tree (the directory that already contains
-`RecompiledFuncs/*.c` and `rsp/aspMain.cpp`):
+**`CODEGEN_POLICY=host-only`.** Unlike Goemon64Recomp-NX, `RecompiledFuncs/`
+is not versioned here. Docker does not run N64Recomp and does not copy a ROM.
+Point `JFG_PC_RECOMP` at a PC
+[Jet Force Gemini: Recompiled](https://github.com/vibintoast/jetforcegemini-recompiled)
+tree that already contains `RecompiledFuncs/*.c` and `rsp/aspMain.cpp`:
 
 ```bash
 export JFG_PC_RECOMP=/path/to/JetForceGemini-Recompiled
 ./scripts/build-nro.sh
 ```
 
-With no arguments this is the game target (`jetforcegemini-nx.nro`, NACP
-“Jet Force Gemini NX”). The script applies
-`switch/patches/n64modernruntime.patch` and
-`switch/patches/gliden64.patch` on the host (the SDK image has no git),
-then configures inside the container. Hello skips both patches. A second
-run is a no-op if the patches are already on.
+The script applies `switch/patches/n64modernruntime.patch` and
+`switch/patches/gliden64.patch` on the host (the SDK image has no git) and
+produces `jetforcegemini-nx.nro`. The first run takes a while (SDK image);
+later runs reuse the cache. There is no `RecompiledPatches/` for this game
+(wrappers live in `jfg_wrapped.c`).
+
+The NRO lands at `build/switch/…/jetforcegemini-nx.nro` and is copied
+automatically to `sdmc-staging/switch/jetforcegemini-nx/` on the host. From
+there, follow [Install on the Switch](#install-on-the-switch).
 
 If the corpus is missing, CMake stops with a **FATAL** that names
-`CODEGEN_POLICY=host-only` and the missing files — it does not crash opaquely.
-`RecompiledFuncs/`, `rsp/aspMain.cpp`, `*.z64`, and `.nro` files are
-gitignored on purpose.
+`CODEGEN_POLICY=host-only` and the missing files. `RecompiledFuncs/`,
+`rsp/aspMain.cpp`, `*.z64`, and `.nro` files are gitignored on purpose.
 
-The NRO lands at `build/switch/…/jetforcegemini-nx.nro` and is copied to
-`sdmc-staging/switch/jetforcegemini-nx/` on the host. From there, follow
-[Install on the Switch](#install-on-the-switch).
+Optional libnx / SDL / GL probe (not the game):
+
+```bash
+./scripts/build-nro.sh hello
+```
+
+That produces `jetforcegemini_hello.nro`. **Plus still exits the probe** —
+unlike the game NRO, where Plus pauses, Minus+Plus opens NX Options, and HOME
+exits. Hello does not need `RecompiledFuncs`, GLideN64, or `lib/imgui`.
 
 ### Build notes
 
@@ -345,6 +328,8 @@ The NRO lands at `build/switch/…/jetforcegemini-nx.nro` and is copied to
 - After the first game build, `lib/N64ModernRuntime` and `lib/GLideN64` show
   as modified (the patches were applied in place). That is expected; **do
   not commit those submodule working trees.**
+- Dear ImGui (`lib/imgui`, 1.91.8) and switch-glad are linked into the
+  **game** NRO only (`#version 330 core`). Hello does not need them.
 - RT64 and RmlUi stay in the PC recomp tree; this NRO links GLideN64 only.
 - SDK shell: `./scripts/switch-sh`.
 
@@ -376,8 +361,8 @@ only** (no “or later”) and is linked into the **same `.nro`**. GPL-3 and
 GPL-2-only are **not compatible inside one binary**. Combining them is
 legally problematic;
 [DK64Recomp-NX](https://github.com/Trinalord777/DK64Recomp-NX) documents the
-same issue and still ships that combination. Building from source for your own
-use is unaffected.
+same issue and still ships that combination. This NRO **links** GLideN64.
+Building from source for your own use is unaffected.
 
 ## Disclaimer
 

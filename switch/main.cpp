@@ -14,6 +14,7 @@
 #include "librecomp/game.hpp"
 #include "nx_init.hpp"
 #include "nx_log.hpp"
+#include "nx_menu.h"
 #include "perf.hpp"
 #include "vsync.hpp"
 #include "overlays.hpp"
@@ -249,8 +250,9 @@ void gfx_init_callback() {
 } // namespace
 
 int main(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
+    if (argc > 0 && argv != nullptr) {
+        jfgnx_program_path = argv[0];
+    }
 
     jfgnx::platform_init();
     nx_log("Jet Force Gemini NX %s", JFGNX_SWITCH_VERSION);
@@ -290,6 +292,7 @@ int main(int argc, char** argv) {
     }
 
     dino::runtime::register_overlays();
+    dino::config::load_config();
 
     const recomp::rsp::callbacks_t rsp_callbacks{
         .get_rsp_microcode = dino::runtime::get_rsp_microcode,

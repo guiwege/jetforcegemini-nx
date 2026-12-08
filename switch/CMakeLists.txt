@@ -1,7 +1,7 @@
 # Horizon NRO build. Invoked from the repo-root CMakeLists via add_subdirectory(switch).
 # Two executables share this file:
-#   jetforcegemini_hello — Docker/libnx/SDL/GL probe (no recompiler, no corpus, no GLideN64)
-#   jetforcegemini-nx    — game NRO + static GLideN64 (Mesa/EGL, GL 3.3)
+#   jetforcegemini_hello — Docker/libnx/SDL/GL probe (no recompiler, no corpus, no GLideN64, no imgui/glad)
+#   jetforcegemini-nx    — game NRO + static GLideN64 (Mesa/EGL, GL 3.3) + Dear ImGui / switch-glad
 #
 # CODEGEN_POLICY=host-only: RecompiledFuncs/ and rsp/aspMain.cpp are bind-mounted from
 # JFG_PC_RECOMP (see scripts/switch-sh). Compile GLideN64 sources here (do not
@@ -250,6 +250,11 @@ set(JFGNX_GAME_SOURCES
   # Phase 8: VI display vsync + APM Docked GPU. Hello does not compile these.
   "${SWITCH_DIR}/platform/vsync.cpp"
   "${SWITCH_DIR}/platform/perf.cpp"
+  # NX Options shell (ImGui overlay). Hello does not compile these.
+  "${SWITCH_DIR}/frontend/nx_settings.cpp"
+  "${SWITCH_DIR}/frontend/nx_bindings.cpp"
+  "${SWITCH_DIR}/frontend/nx_menu.cpp"
+  "${SWITCH_DIR}/frontend/nx_menu_widgets.cpp"
   "${REPO_ROOT}/host/runtime/overlays.cpp"
   "${REPO_ROOT}/host/runtime/rsp.cpp"
   "${REPO_ROOT}/host/runtime/threads.cpp"
@@ -296,6 +301,9 @@ if(NOT EXISTS "${SWITCH_DIR}/platform/vsync.cpp")
 endif()
 if(NOT EXISTS "${SWITCH_DIR}/platform/perf.cpp")
   list(APPEND JFGNX_GAME_MISSING "${SWITCH_DIR}/platform/perf.cpp")
+endif()
+if(NOT EXISTS "${SWITCH_DIR}/frontend/nx_menu.cpp")
+  list(APPEND JFGNX_GAME_MISSING "${SWITCH_DIR}/frontend/nx_menu.cpp")
 endif()
 if(NOT JFGNX_CORE_SWITCH)
   list(APPEND JFGNX_GAME_MISSING "${SWITCH_DIR}/core_switch.cpp")
@@ -448,6 +456,47 @@ target_compile_options(GLideN64 PRIVATE
 set_source_files_properties("${GLIDEN64_DIR}/CRC32_ARMV8.cpp"
   PROPERTIES COMPILE_OPTIONS "-march=armv8-a+crc")
 
+# Dear ImGui OpenGL3 backend through switch-glad (desktop GL loader).
+# Runtime Init uses "#version 330 core" (same as VidExt CORE 3.3).
+# No imgui_impl_sdl2 — the NX menu polls the pad (nx_menu.cpp).
+# Game NRO only; jetforcegemini_hello does not link this.
+set(IMGUI_DIR "${REPO_ROOT}/lib/imgui")
+if(NOT EXISTS "${IMGUI_DIR}/imgui.cpp")
+  message(FATAL_ERROR
+    "lib/imgui is missing. git submodule update --init lib/imgui")
+endif()
+
+# Portlib .pc is libglad; the archive is still -lglad. Do not pass
+# GLAD_INCLUDE_DIRS into ninja — libglad.pc uses prefix=$(DEVKITPRO)/...
+pkg_check_modules(GLAD REQUIRED libglad)
+find_path(GLAD_INCLUDE_DIR NAMES glad/glad.h REQUIRED
+  HINTS "$ENV{DEVKITPRO}/portlibs/switch/include"
+)
+find_library(GLAD_LIBRARY NAMES glad REQUIRED
+  HINTS "$ENV{DEVKITPRO}/portlibs/switch/lib"
+)
+
+add_library(imgui STATIC
+  "${IMGUI_DIR}/imgui.cpp"
+  "${IMGUI_DIR}/imgui_draw.cpp"
+  "${IMGUI_DIR}/imgui_tables.cpp"
+  "${IMGUI_DIR}/imgui_widgets.cpp"
+  "${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp"
+)
+target_include_directories(imgui PUBLIC
+  "${IMGUI_DIR}"
+  "${IMGUI_DIR}/backends"
+  "${GLAD_INCLUDE_DIR}"
+)
+# Horizon has no waitpid/execvp; the default OpenInShell handler forks xdg-open.
+target_compile_definitions(imgui PRIVATE
+  IMGUI_IMPL_OPENGL_LOADER_CUSTOM
+  IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
+)
+set_source_files_properties("${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp"
+  PROPERTIES COMPILE_OPTIONS "-include;glad/glad.h")
+target_link_libraries(imgui PUBLIC ${GLAD_LIBRARY})
+
 file(GLOB JFGNX_SHIM_SOURCES CONFIGURE_DEPENDS
   "${SWITCH_DIR}/shim/*.c"
   "${SWITCH_DIR}/shim/*.cpp"
@@ -466,7 +515,11 @@ target_include_directories(jetforcegemini-nx PRIVATE
   "${SWITCH_DIR}/shim"
   "${SWITCH_DIR}/platform"
   "${SWITCH_DIR}/renderer"
+  "${SWITCH_DIR}/frontend"
   "${SWITCH_DIR}"
+  "${IMGUI_DIR}"
+  "${IMGUI_DIR}/backends"
+  "${GLAD_INCLUDE_DIR}"
   "${REPO_ROOT}/lib/GLideN64/src/inc"
   ${RECOMP_INCLUDES}
   "${REPO_ROOT}"
@@ -506,6 +559,8 @@ set(CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED TRUE)
 target_link_libraries(jetforcegemini-nx PRIVATE
   "$<LINK_GROUP:RESCAN,RecompiledFuncs,librecomp,ultramodern>"
   GLideN64
+  imgui
+  ${GLAD_LIBRARY}
 )
 jfgnx_gl_libs(jetforcegemini-nx)
 
@@ -513,4 +568,4 @@ jfgnx_nro(jetforcegemini-nx "Jet Force Gemini NX" "JetForceGemini-NX")
 
 message(STATUS
   "JetForceGeminiNX ${PROJECT_VERSION} — jetforcegemini_hello + jetforcegemini-nx "
-  "(static GLideN64, no PatchesLib/RT64/RmlUi; corpus ${FUNCS_DIR})")
+  "(static GLideN64, imgui/glad, no PatchesLib/RT64/RmlUi; corpus ${FUNCS_DIR})")

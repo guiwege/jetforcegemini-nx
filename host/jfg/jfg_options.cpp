@@ -94,7 +94,13 @@ void apply_option(const char* key, int value) {
         for (int v : smooth_motion_values) if (v == value) g.smooth_motion = v;
     }
     else if (std::strcmp(key, "smooth_shadows") == 0) g.smooth_shadows = value != 0;
-    else if (std::strcmp(key, "widescreen") == 0) g.widescreen = value != 0;
+    else if (std::strcmp(key, "widescreen") == 0) {
+#ifndef __SWITCH__
+        g.widescreen = value != 0;
+#endif
+        // Switch: nx_options.txt owns this bit. A leftover jfg_port_options.txt
+        // in CWD must not win; the first tick reapplies nx::widescreen().
+    }
     else if (std::strcmp(key, "hud_corners") == 0) g.hud_corners = value != 0;
     else if (std::strcmp(key, "fov") == 0) g.fov = std::clamp(value, 75, 140);
     else if (std::strcmp(key, "hit_flash") == 0) g.hit_flash = std::clamp(value, 0, 100);
@@ -219,11 +225,18 @@ std::string options_text(const State& s) {
 }
 
 void save_options() {
+#ifdef __SWITCH__
+    // NX Options persist in nx_options.txt (tmp + remove + rename). Do not
+    // write the PC menu file: a leftover jfg_port_options.txt in CWD must
+    // not become the store for aspect ratio, volume, or rumble.
+    return;
+#else
     if (std::FILE* f = std::fopen(OPTIONS_FILE, "w")) {
         std::fputs(options_text(g).c_str(), f);
         std::fclose(f);
     }
     profile_autosave();
+#endif
 }
 
 } // namespace jfg

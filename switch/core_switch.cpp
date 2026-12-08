@@ -6,6 +6,8 @@
 #include "core_switch.hpp"
 
 #include "nx_log.hpp"
+#include "nx_menu.h"
+#include "nx_settings.h"
 
 #include <cstring>
 #include <map>
@@ -431,6 +433,14 @@ m64p_error nx_VidExt_GL_SwapBuffers(void) {
     }
 
     if (jfgnx_window != nullptr) {
+        int width = kScreenWidth;
+        int height = kScreenHeight;
+        SDL_GetWindowSize(jfgnx_window, &width, &height);
+        if (width <= 0 || height <= 0) {
+            width = kScreenWidth;
+            height = kScreenHeight;
+        }
+        jfgnx_menu_on_swap(width, height);
         SDL_GL_SwapWindow(jfgnx_window);
     }
     return M64ERR_SUCCESS;
@@ -528,11 +538,16 @@ void jfgnx_seed_gliden64_config() {
     set_param(general, "ScreenHeight", int_param(kScreenHeight), false);
     set_param(general, "VerticalSync", bool_param(true), false);
 
-    // 2× native (640×480). AspectRatio: 1 = force 4:3. No widescreen this phase.
-    constexpr int kNativeResFactor = 2;
+    // 2× (640×480) or 3× (960×720). Applied at PluginStartup; changing them in
+    // NX Options needs a Restart (UseNativeResolutionFactor is not hot).
+    // GLideN64: 1 = force 4:3, 2 = force 16:9. Do not seed 3 (adjust 4:3).
+    // jfg_fov / camSetFOV already exist; AR=3 would duplicate the field.
     constexpr int kAspectForce43 = 1;
-    set_param(gliden, "UseNativeResolutionFactor", int_param(kNativeResFactor), false);
-    set_param(gliden, "AspectRatio", int_param(kAspectForce43), false);
+    constexpr int kAspectForce169 = 2;
+    const int native_res = nx::resolution_factor();
+    const bool wide = nx::widescreen();
+    set_param(gliden, "UseNativeResolutionFactor", int_param(native_res), false);
+    set_param(gliden, "AspectRatio", int_param(wide ? kAspectForce169 : kAspectForce43), false);
     set_param(gliden, "ThreadedVideo", bool_param(false), false);
     set_param(gliden, "txHiresEnable", bool_param(false), false);
 
@@ -557,11 +572,11 @@ void jfgnx_seed_gliden64_config() {
     set_param(gliden, "EnableInaccurateTextureCoordinates", bool_param(true), false);
     set_param(gliden, "EnableFragmentDepthWrite", bool_param(false), false);
     nx_log("GLideN64 seed [JET FORCE GEMINI] CopyColorToRDRAM=%d CopyColorFromRDRAM=%d "
-           "CopyAuxToRDRAM=%d CopyDepthToRDRAM=%d ThreadedVideo=0 AR=4:3 nativeRes=%d "
+           "CopyAuxToRDRAM=%d CopyDepthToRDRAM=%d ThreadedVideo=0 AR=%s nativeRes=%d "
            "VerticalSync=1 LegacyBlend=1 HybridFilter=0 InaccurateTex=1",
            nx_ConfigGetParamInt(gliden, "EnableCopyColorToRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyColorFromRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyAuxiliaryToRDRAM"),
            nx_ConfigGetParamInt(gliden, "EnableCopyDepthToRDRAM"),
-           kNativeResFactor);
+           wide ? "16:9" : "4:3", native_res);
 }

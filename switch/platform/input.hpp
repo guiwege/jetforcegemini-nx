@@ -15,7 +15,10 @@ void input_open_existing();
 // be reading the handle.
 void input_handle_event(const SDL_Event& event);
 
-// Last poll_inputs snapshot (game thread). Dual-stick / NX Options reuse this.
+// Last poll_inputs snapshot (game thread).
 NxPad copy_pad_snapshot();
+
+// Raw SDL pad (no Start filter) for NX Options on the gfx thread.
+void input_read_pad(NxPad* pad);
 
 } // namespace jfgnx

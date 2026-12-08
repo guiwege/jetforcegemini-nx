@@ -12,6 +12,7 @@
 #include "jfg_options.h"
 #include "jfg_port.h"
 #include "nx_log.hpp"
+#include "nx_settings.h"
 
 void jfg_note_code_mods(); // jfg_mods.cpp (C++ linkage)
 extern "C" void jfg_locale_tick(recomp_context* ctx);
@@ -90,6 +91,9 @@ extern "C" void jfg_debug_frame(uint8_t* rdram, recomp_context* ctx) {
     jfg::api::mod_camera_tick();
     jfg::jfg_camera_restore();
     jfg::load_options();
+    // nx_options.txt wins over jfg_port_options.txt in CWD. Do not save the
+    // NX menu into that file.
+    jfg::g.widescreen = nx::widescreen();
     jfg::update_dump_folder();
     jfg::apply_no_lod(ctx);
     jfg::apply_weapons();

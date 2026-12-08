@@ -1,8 +1,13 @@
 #include "input/input.hpp"
 
 #include "input.hpp"
+#include "nx_menu.h"
+#include "nx_settings.h"
 
+#include <algorithm>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // poll_inputs / get_n64_input / set_rumble / update_rumble /
 // get_connected_device_info live in switch/platform/input.cpp.
@@ -10,7 +15,6 @@
 namespace dino::input {
 namespace {
 
-int g_rumble_strength = 0;
 int g_gyro_sensitivity = 50;
 int g_mouse_sensitivity = 50;
 int g_joystick_deadzone = 5;
@@ -18,6 +22,23 @@ int g_joystick_range = 100;
 BackgroundInputMode g_background_input = BackgroundInputMode::On;
 InputField g_bindings[static_cast<size_t>(GameInput::COUNT)][bindings_per_input]{};
 const std::string g_empty_name;
+
+#define DEFINE_INPUT(name, value, readable, description) readable,
+const std::vector<std::string> kInputNames = {DEFINE_ALL_INPUTS()};
+#undef DEFINE_INPUT
+
+#define DEFINE_INPUT(name, value, readable, description) #name,
+const std::vector<std::string> kInputEnumNames = {DEFINE_ALL_INPUTS()};
+#undef DEFINE_INPUT
+
+#define DEFINE_INPUT(name, value, readable, description) description,
+const std::vector<std::string> kInputDescriptions = {DEFINE_ALL_INPUTS()};
+#undef DEFINE_INPUT
+
+const std::string& name_at(const std::vector<std::string>& names, GameInput input) {
+    const size_t idx = static_cast<size_t>(input);
+    return idx < names.size() ? names[idx] : g_empty_name;
+}
 
 } // namespace
 
@@ -63,12 +84,18 @@ void get_mouse_deltas(float* x, float* y) {
 }
 
 void get_right_analog(float* x, float* y) {
-    const NxPad pad = jfgnx::copy_pad_snapshot();
+    float rx = 0.0f;
+    float ry = 0.0f;
+    if (!jfgnx_menu_owns_pad()) {
+        const NxPad pad = jfgnx::copy_pad_snapshot();
+        rx = pad.rx;
+        ry = pad.ry;
+    }
     if (x) {
-        *x = pad.rx;
+        *x = rx;
     }
     if (y) {
-        *y = pad.ry;
+        *y = ry;
     }
 }
 
@@ -94,10 +121,10 @@ void handle_events() {}
 void initialize_controllers() {}
 
 int get_rumble_strength() {
-    return g_rumble_strength;
+    return nx::get(nx::Setting::Rumble);
 }
 void set_rumble_strength(int strength) {
-    g_rumble_strength = strength;
+    nx::set(nx::Setting::Rumble, strength);
 }
 int get_gyro_sensitivity() {
     return g_gyro_sensitivity;
@@ -151,14 +178,21 @@ size_t get_num_inputs() {
     return static_cast<size_t>(GameInput::COUNT);
 }
 
-const std::string& get_input_name(GameInput) {
-    return g_empty_name;
+const std::string& get_input_name(GameInput input) {
+    return name_at(kInputNames, input);
 }
-const std::string& get_input_enum_name(GameInput) {
-    return g_empty_name;
+const std::string& get_input_enum_name(GameInput input) {
+    return name_at(kInputEnumNames, input);
 }
-GameInput get_input_from_enum_name(std::string_view) {
-    return GameInput::COUNT;
+const std::string& get_input_description(GameInput input) {
+    return name_at(kInputDescriptions, input);
+}
+GameInput get_input_from_enum_name(std::string_view name) {
+    auto it = std::find(kInputEnumNames.begin(), kInputEnumNames.end(), name);
+    if (it == kInputEnumNames.end()) {
+        return GameInput::COUNT;
+    }
+    return static_cast<GameInput>(it - kInputEnumNames.begin());
 }
 
 InputField& get_input_binding(GameInput input, size_t binding_index, InputDevice) {

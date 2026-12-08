@@ -186,7 +186,7 @@ GLideN64Context::GLideN64Context(uint8_t *rdram, ultramodern::renderer::WindowHa
     // create_window already seeded before PluginStartup (ConfigSetDefault is
     // only-if-absent). Seed again after: a version mismatch can
     // ConfigDeleteSection, and RomOpen's Config_LoadConfig must see the JFG
-    // copy-buffer / 4:3 / nativeRes values.
+    // copy-buffer / Expand's AspectRatio 2 / 4:3's 1 and nativeRes 2|3.
     jfgnx_seed_gliden64_config();
 
     ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();

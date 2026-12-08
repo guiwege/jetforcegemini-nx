@@ -15,38 +15,38 @@
 namespace dino::input {
 
 #define DEFINE_N64_BUTTON_INPUTS() \
-    DEFINE_INPUT(A, 0x8000, "A Button") \
-    DEFINE_INPUT(B, 0x4000, "B Button") \
-    DEFINE_INPUT(Z, 0x2000, "Z Trigger") \
-    DEFINE_INPUT(START, 0x1000, "Start") \
-    DEFINE_INPUT(L, 0x0020, "L Button") \
-    DEFINE_INPUT(R, 0x0010, "R Button") \
-    DEFINE_INPUT(C_UP, 0x0008, "C Up") \
-    DEFINE_INPUT(C_LEFT, 0x0002, "C Left") \
-    DEFINE_INPUT(C_DOWN, 0x0004, "C Down") \
-    DEFINE_INPUT(C_RIGHT, 0x0001, "C Right") \
-    DEFINE_INPUT(DPAD_UP, 0x0800, "DPad Up") \
-    DEFINE_INPUT(DPAD_RIGHT, 0x0100, "DPad Right") \
-    DEFINE_INPUT(DPAD_DOWN, 0x0400, "DPad Down") \
-    DEFINE_INPUT(DPAD_LEFT, 0x0200, "DPad Left")
+    DEFINE_INPUT(A, 0x8000, "A", "Fire the current weapon. Confirms in the game's menus.") \
+    DEFINE_INPUT(B, 0x4000, "B", "Jetpack.") \
+    DEFINE_INPUT(Z, 0x2000, "Z", "Sniper zoom / first-person view.") \
+    DEFINE_INPUT(START, 0x1000, "Start", "Pause and start the game.") \
+    DEFINE_INPUT(L, 0x0020, "L", "Unused in the original game.") \
+    DEFINE_INPUT(R, 0x0010, "R", "Aim. Hold to move the reticle with the stick; C-buttons then move the character.") \
+    DEFINE_INPUT(C_UP, 0x0008, "C Up", "Jump. With R held, zoom the sniper scope or step forward.") \
+    DEFINE_INPUT(C_LEFT, 0x0002, "C Left", "Sidestep left. With R held, move left.") \
+    DEFINE_INPUT(C_DOWN, 0x0004, "C Down", "Crouch. With R held, move back.") \
+    DEFINE_INPUT(C_RIGHT, 0x0001, "C Right", "Sidestep right. With R held, move right.") \
+    DEFINE_INPUT(DPAD_UP, 0x0800, "D-Pad Up", "Unused in the original game.") \
+    DEFINE_INPUT(DPAD_RIGHT, 0x0100, "D-Pad Right", "Unused in the original game.") \
+    DEFINE_INPUT(DPAD_DOWN, 0x0400, "D-Pad Down", "Unused in the original game.") \
+    DEFINE_INPUT(DPAD_LEFT, 0x0200, "D-Pad Left", "Unused in the original game.")
 
 #define DEFINE_N64_AXIS_INPUTS() \
-    DEFINE_INPUT(Y_AXIS_POS, 0, "Up") \
-    DEFINE_INPUT(Y_AXIS_NEG, 0, "Down") \
-    DEFINE_INPUT(X_AXIS_NEG, 0, "Left") \
-    DEFINE_INPUT(X_AXIS_POS, 0, "Right")
+    DEFINE_INPUT(Y_AXIS_POS, 0, "Up", "Move forward.") \
+    DEFINE_INPUT(Y_AXIS_NEG, 0, "Down", "Move back.") \
+    DEFINE_INPUT(X_AXIS_NEG, 0, "Left", "Turn left.") \
+    DEFINE_INPUT(X_AXIS_POS, 0, "Right", "Turn right.")
 
 #define DEFINE_RECOMP_UI_INPUTS() \
-    DEFINE_INPUT(TOGGLE_MENU, 0, "Toggle Menu") \
-    DEFINE_INPUT(ACCEPT_MENU, 0, "Accept (Menu)") \
-    DEFINE_INPUT(APPLY_MENU, 0, "Apply (Menu)")
+    DEFINE_INPUT(TOGGLE_MENU, 0, "Toggle Menu", "Open or close NX Options.") \
+    DEFINE_INPUT(ACCEPT_MENU, 0, "Accept (Menu)", "Confirm the focused item in NX Options.") \
+    DEFINE_INPUT(APPLY_MENU, 0, "Apply (Menu)", "Apply pending NX Options.")
 
 #define DEFINE_ALL_INPUTS() \
     DEFINE_N64_BUTTON_INPUTS() \
     DEFINE_N64_AXIS_INPUTS() \
     DEFINE_RECOMP_UI_INPUTS()
 
-#define DEFINE_INPUT(name, value, readable) name,
+#define DEFINE_INPUT(name, value, readable, description) name,
 enum class GameInput {
     DEFINE_ALL_INPUTS()
     COUNT,
@@ -147,6 +147,7 @@ bool all_input_disabled();
 size_t get_num_inputs();
 const std::string& get_input_name(GameInput input);
 const std::string& get_input_enum_name(GameInput input);
+const std::string& get_input_description(GameInput input);
 GameInput get_input_from_enum_name(std::string_view name);
 InputField& get_input_binding(GameInput input, size_t binding_index, InputDevice device);
 void set_input_binding(GameInput input, size_t binding_index, InputDevice device, InputField value);

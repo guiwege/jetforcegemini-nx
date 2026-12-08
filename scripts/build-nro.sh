@@ -59,6 +59,8 @@ apply_game_patches() {
     "${ROOT}/lib/GLideN64" \
     "${ROOT}/switch/patches/gliden64.patch" \
     "lib/GLideN64 is missing. git submodule update --init lib/GLideN64"
+  [[ -f "${ROOT}/lib/imgui/imgui.cpp" ]] || die \
+    "lib/imgui is missing. git submodule update --init lib/imgui"
 }
 
 if ! in_container; then

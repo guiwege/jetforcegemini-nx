@@ -3,8 +3,7 @@
 
 #include <cstdint>
 
-// Player 1's pad. Shared by the N64 mapping (input.cpp). NX Options (Fase 7)
-// will reuse the same snapshot.
+// Player 1's pad. Shared by the N64 mapping (input.cpp) and NX Options.
 // NX_A/B/X/Y follow SDL positions (Xbox layout), not the text printed on the
 // Switch: south NX_A is labeled B, east NX_B is labeled A, west NX_X is
 // labeled Y, north NX_Y is labeled X. Set SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS=0
@@ -33,6 +32,11 @@ enum NxButton : uint32_t {
 // Game defaults (NSO): south = N64 A, west = N64 B.
 constexpr uint32_t NX_CONFIRM = NX_A;
 constexpr uint32_t NX_CANCEL = NX_X;
+// Menu (printed Switch labels): A confirm, B cancel, Y unbind.
+// The N64 game map stays NSO; these bits are only for NX Options.
+constexpr uint32_t NX_MENU_CONFIRM = NX_B; // printed A
+constexpr uint32_t NX_MENU_CANCEL = NX_A;  // printed B
+constexpr uint32_t NX_MENU_UNBIND = NX_X;  // printed Y
 
 struct NxPad {
     uint32_t buttons = 0;
@@ -43,11 +47,9 @@ struct NxPad {
     float ry = 0.0f;
 };
 
-// + alone is the game's Start; − and + together is reserved for NX Options
-// (Fase 7). The game gets + only once it has been held alone for DELAY_MS, so
-// the combo never pauses; a tap shorter than that is replayed for DELAY_MS on
-// release. Without a menu this phase, the pad looks normal except combo Start
-// is stripped.
+// + alone is the game's Start; − and + together is reserved for NX Options.
+// The game gets + only once it has been held alone for DELAY_MS, so the combo
+// never pauses; a tap shorter than that is replayed for DELAY_MS on release.
 struct NxStartFilter {
     static constexpr uint64_t DELAY_MS = 100;
     uint64_t plus_since = 0;

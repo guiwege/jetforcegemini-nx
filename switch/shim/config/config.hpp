@@ -1,8 +1,8 @@
 #pragma once
 
 // Overlay of PC src/config/config.hpp. That header pulls nlohmann JSON and
-// src/input/input.cpp. Fase 1 only needs the SD app folder and no-op
-// load/save so recomp::register_config_path / later main.cpp can run.
+// src/input/input.cpp. load_config reads nx_options.txt (Expand/Original,
+// volume, rumble) before recomp::start.
 
 #include <filesystem>
 #include <string_view>

@@ -1,7 +1,9 @@
 #include "input.hpp"
 
 #include "input/input.hpp"
+#include "nx_bindings.h"
 #include "nx_log.hpp"
+#include "nx_menu.h"
 
 #include <SDL.h>
 
@@ -13,30 +15,12 @@ namespace {
 
 constexpr float AXIS_MAX = 32767.0f;
 constexpr float STICK_DEADZONE = 0.10f;
-constexpr float C_STICK_THRESHOLD = 0.5f;
 // Re-armed on every VI while the game keeps rumble on, so a short duration
 // stops it promptly (same as Goemon/DK64; no PC ramp of 1e6 ms).
 constexpr uint32_t RUMBLE_PULSE_MS = 100;
-constexpr int RUMBLE_STRENGTH = 25; // percent; no menu in this phase
 
 std::atomic<SDL_GameController*> current_controller{nullptr};
 std::atomic<bool> rumble_on{false};
-
-// libultra CONT_* bits (DEFINE_N64_BUTTON_INPUTS in input/input.hpp).
-constexpr uint16_t N64_A = 0x8000;
-constexpr uint16_t N64_B = 0x4000;
-constexpr uint16_t N64_Z = 0x2000;
-constexpr uint16_t N64_START = 0x1000;
-constexpr uint16_t N64_DPAD_UP = 0x0800;
-constexpr uint16_t N64_DPAD_DOWN = 0x0400;
-constexpr uint16_t N64_DPAD_LEFT = 0x0200;
-constexpr uint16_t N64_DPAD_RIGHT = 0x0100;
-constexpr uint16_t N64_L = 0x0020;
-constexpr uint16_t N64_R = 0x0010;
-constexpr uint16_t N64_C_UP = 0x0008;
-constexpr uint16_t N64_C_DOWN = 0x0004;
-constexpr uint16_t N64_C_LEFT = 0x0002;
-constexpr uint16_t N64_C_RIGHT = 0x0001;
 
 std::mutex pad_mutex;
 NxPad pad_snapshot{};
@@ -109,53 +93,6 @@ void adopt_controller(SDL_GameController* pad) {
     }
 }
 
-// NSO map (positional Xbox layout, labels=0): south=A, west=B, ZL=Z, R|ZR=R,
-// Plus=Start, C on the right stick (dominant axis, threshold 0.5).
-uint16_t to_n64_buttons(const NxPad& pad) {
-    uint16_t buttons = 0;
-    if (pad.buttons & NX_A) {
-        buttons |= N64_A;
-    }
-    if (pad.buttons & NX_X) {
-        buttons |= N64_B;
-    }
-    if (pad.buttons & NX_ZL) {
-        buttons |= N64_Z;
-    }
-    if (pad.buttons & NX_L) {
-        buttons |= N64_L;
-    }
-    if (pad.buttons & (NX_R | NX_ZR)) {
-        buttons |= N64_R;
-    }
-    if (pad.buttons & NX_PLUS) {
-        buttons |= N64_START;
-    }
-    if (pad.buttons & NX_UP) {
-        buttons |= N64_DPAD_UP;
-    }
-    if (pad.buttons & NX_DOWN) {
-        buttons |= N64_DPAD_DOWN;
-    }
-    if (pad.buttons & NX_LEFT) {
-        buttons |= N64_DPAD_LEFT;
-    }
-    if (pad.buttons & NX_RIGHT) {
-        buttons |= N64_DPAD_RIGHT;
-    }
-
-    const float ax = std::fabs(pad.rx);
-    const float ay = std::fabs(pad.ry);
-    if (ax >= C_STICK_THRESHOLD || ay >= C_STICK_THRESHOLD) {
-        if (ax >= ay) {
-            buttons |= (pad.rx < 0.0f) ? N64_C_LEFT : N64_C_RIGHT;
-        } else {
-            buttons |= (pad.ry > 0.0f) ? N64_C_UP : N64_C_DOWN;
-        }
-    }
-    return buttons;
-}
-
 } // namespace
 
 namespace jfgnx {
@@ -187,6 +124,17 @@ NxPad copy_pad_snapshot() {
     return copy_snapshot();
 }
 
+void input_read_pad(NxPad* pad) {
+    if (pad == nullptr) {
+        return;
+    }
+    *pad = NxPad{};
+    SDL_GameController* controller = current_controller.load();
+    if (controller != nullptr) {
+        *pad = read_controller(controller);
+    }
+}
+
 } // namespace jfgnx
 
 namespace dino::input {
@@ -210,9 +158,15 @@ bool get_n64_input(int controller_num, uint16_t* buttons_out, float* x_out, floa
         return false;
     }
     NxPad pad = copy_snapshot();
-    pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());
+    if (jfgnx_menu_owns_pad()) {
+        // Keep the Start filter in sync so −+ does not replay Start after the menu closes.
+        (void)start_filter.apply(pad.buttons, SDL_GetTicks64());
+        pad = NxPad{};
+    } else {
+        pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());
+    }
     if (buttons_out) {
-        *buttons_out = to_n64_buttons(pad);
+        *buttons_out = nx::bindings::to_n64_buttons(pad);
     }
     if (x_out) {
         *x_out = pad.lx;
@@ -232,7 +186,7 @@ void set_rumble(int controller_num, bool on) {
 void update_rumble() {
     SDL_GameController* controller = current_controller.load();
     if (controller != nullptr && rumble_on.load()) {
-        const Uint16 s = static_cast<Uint16>(RUMBLE_STRENGTH * 0xFFFF / 100);
+        const Uint16 s = static_cast<Uint16>(get_rumble_strength() * 0xFFFF / 100);
         SDL_GameControllerRumble(controller, s, s, RUMBLE_PULSE_MS);
     }
 }
