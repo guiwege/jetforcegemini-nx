@@ -1,0 +1,322 @@
+# JetForceGemini-NX patch on VibinToast/N64ModernRuntime @ 3e612160d99a4833c74213724377feabf9513ac6
+# (jfg-studio-phase0). Applied by scripts/build-nro.sh (idempotent: reverse --check then apply --check).
+#
+#   files.cpp: Switch save rotation via rename+remove (libstdc++ copy_file
+#              ends in fchmod, which the libnx SD driver rejects with ENOSYS)
+#   error_handling.cpp: std::_Exit on __SWITCH__ (no std::quick_exit)
+#   threads.cpp / timer.cpp / recomp.cpp: join N64 host threads and the timer
+#               thread on quit so returning to hbloader does not abort 0xD401
+#
+# Intentionally omitted vs Goemon: events.cpp vsync / GLideN64 claim_screen_update,
+# pi.cpp save logs, pak.cpp osPfsReadWriteFile logs.
+#
+diff --git a/librecomp/src/files.cpp b/librecomp/src/files.cpp
+index af6f18d..b94dc31 100644
+--- a/librecomp/src/files.cpp
++++ b/librecomp/src/files.cpp
+@@ -36,6 +36,19 @@ bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filep
+     temp_path += temp_suffix;
+ 
+     std::error_code ec;
++#ifdef __SWITCH__
++    // libstdc++'s copy_file ends with fchmod, which libnx's SD driver rejects (ENOSYS), so every
++    // copy fails. Rotate with renames instead; FAT renames refuse an existing target, hence the removes.
++    std::filesystem::remove(backup_path, ec);
++    if (std::filesystem::exists(filepath, ec)) {
++        std::filesystem::rename(filepath, backup_path, ec);
++        if (ec) {
++            return false;
++        }
++    }
++    std::filesystem::rename(temp_path, filepath, ec);
++    return !ec;
++#else
+     if (std::filesystem::exists(filepath, ec)) {
+         std::filesystem::copy_file(filepath, backup_path, std::filesystem::copy_options::overwrite_existing, ec);
+         if (ec) {
+@@ -48,4 +61,5 @@ bool recomp::finalize_output_file_with_backup(const std::filesystem::path& filep
+     }
+     std::filesystem::remove(temp_path, ec);
+     return true;
++#endif
+ }
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+index 6deea59..f94e020 100644
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -38,6 +38,10 @@
+ #define PATHFMT "%s"
+ #endif
+ 
++#ifdef __SWITCH__
++extern "C" void nx_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++#endif
++
+ enum GameStatus {
+     None,
+     Running,
+@@ -848,9 +852,30 @@ void recomp::start(const recomp::Configuration& cfg) {
+ 
+     graphics_shutdown_ready.signal();
+ 
++    // Host OSThreads and the timer thread outlive the game on PC because the
++    // process is torn down. An NRO must join them before returning to hbloader.
++#ifdef __SWITCH__
++    nx_log("shutdown: terminate game threads");
++#endif
++    ultramodern::terminate_game_threads();
++    ultramodern::stop_timers();
++
+     game_thread.join();
++#ifdef __SWITCH__
++    nx_log("shutdown: join event threads");
++#endif
+     ultramodern::join_event_threads();
++#ifdef __SWITCH__
++    nx_log("shutdown: join timer");
++#endif
++    ultramodern::join_timer_thread();
++#ifdef __SWITCH__
++    nx_log("shutdown: join thread cleaner");
++#endif
+     ultramodern::join_thread_cleaner_thread();
++#ifdef __SWITCH__
++    nx_log("shutdown: join saving thread");
++#endif
+     ultramodern::join_saving_thread();
+     
+     // Free rdram.
+diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
+index 57db6f6..b542577 100644
+--- a/ultramodern/include/ultramodern/ultramodern.hpp
++++ b/ultramodern/include/ultramodern/ultramodern.hpp
+@@ -37,6 +37,8 @@ void init_saving(RDRAM_ARG1);
+ void init_events(RDRAM_ARG renderer::WindowHandle window_handle);
+ void init_timers(RDRAM_ARG1);
+ void init_thread_cleanup();
++void terminate_game_threads();
++void stop_timers();
+ 
+ // Saving
+ void change_save_file(const std::u8string& subfolder, const std::u8string& name);
+@@ -147,6 +149,7 @@ void quit();
+ void join_event_threads();
+ void join_thread_cleaner_thread();
+ void join_saving_thread();
++void join_timer_thread();
+ 
+ void set_audio_callbacks(const audio_callbacks_t& callbacks);
+ 
+diff --git a/ultramodern/src/error_handling.cpp b/ultramodern/src/error_handling.cpp
+index 8ca779e..57aa43f 100644
+--- a/ultramodern/src/error_handling.cpp
++++ b/ultramodern/src/error_handling.cpp
+@@ -1,4 +1,5 @@
+ #include <cstdio>
++#include <cstdlib>
+ 
+ #include "ultramodern/error_handling.hpp"
+ 
+@@ -21,7 +22,7 @@ void ultramodern::error_handling::message_box(const char* msg) {
+ void ultramodern::error_handling::quick_exit(const char* filename, int line, const char *func, int exit_status) {
+     fprintf(stderr, "Exiting with exit status '%i'. Function %s, at file %s:%i\n", exit_status, func, filename, line);
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__SWITCH__)
+     std::_Exit(exit_status);
+ #else
+     std::quick_exit(exit_status);
+diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
+index 812c556..f107669 100644
+--- a/ultramodern/src/threads.cpp
++++ b/ultramodern/src/threads.cpp
+@@ -1,7 +1,10 @@
+-#include <cstdio>
+-#include <thread>
++#include <atomic>
+ #include <cassert>
++#include <cstdio>
++#include <mutex>
+ #include <string>
++#include <thread>
++#include <vector>
+ 
+ #include "ultramodern/ultra64.h"
+ #include "ultramodern/ultramodern.hpp"
+@@ -146,11 +149,14 @@ void ultramodern::set_native_thread_name(const std::string& name) {
+ void ultramodern::set_native_thread_priority(ThreadPriority pri) {}
+ #endif
+ 
++extern std::atomic_bool exited;
++
+ void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
+     thread_context->running.wait();
+     // If this thread's context was replaced by another thread or deleted, destroy it again from its own context.
+-    // This will trigger thread cleanup instead.
+-    if (TO_PTR(OSThread, ultramodern::this_thread())->context != thread_context) {
++    // This will trigger thread cleanup instead. The same path runs on ultramodern::quit: the NRO
++    // cannot return to hbloader with these host threads still parked on the semaphore.
++    if (exited || TO_PTR(OSThread, ultramodern::this_thread())->context != thread_context) {
+         osDestroyThread(PASS_RDRAM NULLPTR);
+     }
+ }
+@@ -220,13 +226,17 @@ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entry
+     // so mark this thread as destroyed and run the next queued thread.
+     if (self->context == thread_context) {
+         self->context = nullptr;
+-        run_next_thread(PASS_RDRAM1);
++        if (!exited) {
++            run_next_thread(PASS_RDRAM1);
++        }
+     }
+ 
+     // Dispose of this thread now that it's completed or terminated.
+     ultramodern::cleanup_thread(thread_context);
+ }
+ 
++static void register_game_thread(RDRAM_ARG PTR(OSThread) t, UltraThreadContext* context);
++
+ extern "C" void osStartThread(RDRAM_ARG PTR(OSThread) t_) {
+     OSThread* t = TO_PTR(OSThread, t_);
+     debug_printf("[os] Start Thread %d\n", t->id);
+@@ -260,6 +270,7 @@ extern "C" void osCreateThread(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_f
+     UltraThreadContext* context = new UltraThreadContext{};
+     t->context = context;
+     context->host_thread = std::thread{_thread_func, PASS_RDRAM t_, entrypoint, arg, t->context};
++    register_game_thread(PASS_RDRAM t_, context);
+ 
+     // Wait until the thread is initialized to indicate that it's ready to be started.
+     context->initialized.wait();
+@@ -339,17 +350,57 @@ PTR(OSThread) ultramodern::this_thread() {
+ 
+ static std::thread thread_cleaner_thread;
+ static moodycamel::BlockingConcurrentQueue<UltraThreadContext*> deleted_threads{};
+-extern std::atomic_bool exited;
++
++struct LiveGameThread {
++    uint8_t* rdram;
++    PTR(OSThread) t;
++    UltraThreadContext* context;
++};
++
++static std::mutex live_mutex;
++static std::vector<LiveGameThread> live_threads;
++static std::atomic<int> live_game_threads{0};
++
++static void register_game_thread(RDRAM_ARG PTR(OSThread) t, UltraThreadContext* context) {
++    std::lock_guard lock{live_mutex};
++    live_threads.push_back({rdram, t, context});
++    live_game_threads.fetch_add(1, std::memory_order_relaxed);
++}
++
++void ultramodern::terminate_game_threads() {
++    std::vector<LiveGameThread> snapshot;
++    {
++        std::lock_guard lock{live_mutex};
++        snapshot = live_threads;
++    }
++    debug_printf("[Thread] terminate_game_threads n=%zu\n", snapshot.size());
++    for (const LiveGameThread &live : snapshot) {
++        uint8_t* rdram = live.rdram;
++        OSThread* t = TO_PTR(OSThread, live.t);
++        UltraThreadContext* ctx = live.context;
++        if (t->context == ctx && ctx != nullptr) {
++            t->context = nullptr;
++            ctx->running.signal();
++        }
++    }
++}
+ 
+ void thread_cleaner_func() {
+     using namespace std::chrono_literals;
+-    while (!exited) {
+-        UltraThreadContext* to_delete;
++    for (;;) {
++        UltraThreadContext* to_delete = nullptr;
+         if (deleted_threads.wait_dequeue_timed(to_delete, 10ms)) {
+             debug_printf("[Cleanup] Deleting thread context %p\n", to_delete);
+-
+             to_delete->host_thread.join();
+             delete to_delete;
++            live_game_threads.fetch_sub(1, std::memory_order_relaxed);
++        }
++        if (exited && live_game_threads.load(std::memory_order_acquire) == 0) {
++            while (deleted_threads.try_dequeue(to_delete)) {
++                to_delete->host_thread.join();
++                delete to_delete;
++            }
++            break;
+         }
+     }
+ }
+diff --git a/ultramodern/src/timer.cpp b/ultramodern/src/timer.cpp
+index ee26c45..08906a5 100644
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -37,7 +37,9 @@ struct RemoveTimerAction {
+     PTR(OSTimer) timer;
+ };
+ 
+-using Action = std::variant<AddTimerAction, RemoveTimerAction>;
++struct StopTimerAction {};
++
++using Action = std::variant<AddTimerAction, RemoveTimerAction, StopTimerAction>;
+ 
+ struct {
+     std::thread thread;
+@@ -87,6 +89,8 @@ void timer_thread(RDRAM_ARG1) {
+     // Ordered set of timers that are currently active
+     std::set<PTR(OSTimer), decltype(timer_sort)> active_timers{timer_sort};
+     
++    bool stopping = false;
++
+     // Lambda to process a timer action to handle adding and removing timers
+     auto process_timer_action = [&](const Action& action) {
+         // Determine the action type and act on it
+@@ -94,10 +98,12 @@ void timer_thread(RDRAM_ARG1) {
+             active_timers.insert(add_action->timer);
+         } else if (const auto* remove_action = std::get_if<RemoveTimerAction>(&action)) {
+             active_timers.erase(remove_action->timer);
++        } else if (std::get_if<StopTimerAction>(&action) != nullptr) {
++            stopping = true;
+         }
+     };
+ 
+-    while (true) {
++    while (!stopping) {
+         // Empty the action queue
+         Action cur_action;
+         while (timer_context.action_queue.try_dequeue(cur_action)) {
+@@ -105,10 +111,13 @@ void timer_thread(RDRAM_ARG1) {
+         }
+ 
+         // If there's no timer to act on, wait for one to come in from the action queue
+-        while (active_timers.empty()) {
++        while (active_timers.empty() && !stopping) {
+             timer_context.action_queue.wait_dequeue(cur_action);
+             process_timer_action(cur_action);
+         }
++        if (stopping) {
++            break;
++        }
+ 
+         // Get the timer that's closest to running out
+         PTR(OSTimer) cur_timer_ = *active_timers.begin();
+@@ -142,7 +151,16 @@ void timer_thread(RDRAM_ARG1) {
+ 
+ void ultramodern::init_timers(RDRAM_ARG1) {
+     timer_context.thread = std::thread{ timer_thread, PASS_RDRAM1 };
+-    timer_context.thread.detach();
++}
++
++void ultramodern::stop_timers() {
++    timer_context.action_queue.enqueue(StopTimerAction{});
++}
++
++void ultramodern::join_timer_thread() {
++    if (timer_context.thread.joinable()) {
++        timer_context.thread.join();
++    }
+ }
+ 
+ uint32_t ultramodern::get_speed_multiplier() {
