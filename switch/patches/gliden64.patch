@@ -1,0 +1,184 @@
+# JetForceGemini-NX subset of goemon64recomp-nx switch/patches/gliden64.patch
+# Target: gonetz/GLideN64 @ 41c7ba273a6c9afb43c0574cf3cf5d139182d070
+# Applied by scripts/build-nro.sh (idempotent: reverse --check then apply --check).
+#
+# Included:
+#   Combiner shader-save (HOME never reaches RomClosed)
+#   Texture cache cap 8000 (matches __nx_nv_transfermem_size = 32 MiB)
+#   atomicops.h: POSIX semaphore under __SWITCH__
+#   RSP.h: RSP_SegmentToPhysicalEx (512 MiB RDRAM, no 8 MiB / 24-bit mask);
+#          implementation in switch/gliden64_jfg.cpp (no RT64EX_On*)
+#   F3D.cpp: unmasked gSPSegment (F3DJFG uses F3D_MoveWord)
+#   GBI.cpp: after F3DJFG_Init() install 1-Gfx no-op 0x64; JFGNX_OnMicrocode
+#            PARE-stops if CRC/type is not F3DJFG 0xbde9d1fb
+#
+# Excluded (Goemon interpolation / 16:9 / RT64EX):
+#   FrameBuffer/DepthBuffer 4/3, GraphicsDrawer interp/AdjustRect,
+#   gSP.cpp/gDP.cpp/RSP.cpp RT64EX_*, F3DEX2 unmask (JFG does not use F3DEX2),
+#   RT64EX_Init on F3DEX/F3DEX2, texcache CI-BG promotion, hits/misses accessors.
+
+diff --git a/src/Combiner.cpp b/src/Combiner.cpp
+index c7858372..0e13c338 100644
+--- a/src/Combiner.cpp
++++ b/src/Combiner.cpp
+@@ -413,6 +413,14 @@ void CombinerInfo::setPolygonMode(DrawingState _drawingState)
+ 	}
+ }
+ 
++void CombinerInfo::saveShadersStorageIfChanged()
++{
++	if (config.generalEmulation.enableShadersStorage == 0 || m_shadersLoaded >= m_combiners.size())
++		return;
++	gfxContext.saveShadersStorage(m_combiners);
++	m_shadersLoaded = static_cast<u32>(m_combiners.size());
++}
++
+ void CombinerInfo::_saveShadersStorage() const
+ {
+ 	if (m_shadersLoaded >= m_combiners.size())
+diff --git a/src/Combiner.h b/src/Combiner.h
+index bc69b8e7..83d357e9 100644
+--- a/src/Combiner.h
++++ b/src/Combiner.h
+@@ -148,6 +148,8 @@ public:
+ 
+ 	void setPolygonMode(DrawingState _drawingState);
+ 	bool isRectMode() const { return m_rectMode; }
++	// HOME never reaches plugin shutdown, so flush the shader cache from VidExt swap.
++	void saveShadersStorageIfChanged();
+ 
+ private:
+ 	CombinerInfo()
+diff --git a/src/GBI.cpp b/src/GBI.cpp
+index 04236122..ffcfd927 100644
+--- a/src/GBI.cpp
++++ b/src/GBI.cpp
+@@ -8,6 +8,9 @@
+ #include "N64.h"
+ #include "GLideN64.h"
+ #include "GBI.h"
++
++void JFGNX_InstallGexNoop();
++void JFGNX_OnMicrocode(u32 type, u32 crc);
+ #include "RDP.h"
+ #include "RSP.h"
+ #include "uCodes/F3D.h"
+@@ -267,6 +270,7 @@ void GBIInfo::_makeCurrent(MicrocodeInfo * _pCurrent)
+ 			break;
+ 			case F3DJFG:
+ 				F3DJFG_Init();
++				JFGNX_InstallGexNoop(); // 1-Gfx no-op; JFG HUD is not MATRIXGROUP
+ 				m_hwlSupported = false;
+ 			break;
+ 			case F3DBETA:
+@@ -412,6 +416,7 @@ void GBIInfo::loadMicrocode(u32 uc_start, u32 uc_dstart, u16 uc_dsize)
+ 		current.f3dex3.legacyVertexPipeline = info.legacyVertexPipeline;
+ 		LOG(LOG_VERBOSE, "Load microcode type: %d crc: 0x%08x romname: %s", current.type, uc_crc, RSP.romname);
+ 		_makeCurrent(&current);
++		JFGNX_OnMicrocode(current.type, uc_crc);
+ 		return;
+ 	}
+ 
+@@ -467,6 +472,7 @@ void GBIInfo::loadMicrocode(u32 uc_start, u32 uc_dstart, u16 uc_dsize)
+ 
+ 			LOG(LOG_VERBOSE, "Load microcode (%s) type: %d crc: 0x%08x romname: %s\n", uc_str, current.type, uc_crc, RSP.romname);
+ 			_makeCurrent(&current);
++			JFGNX_OnMicrocode(current.type, uc_crc);
+ 			return;
+ 		}
+ 	}
+@@ -553,6 +559,7 @@ void GBIInfo::loadMicrocode(u32 uc_start, u32 uc_dstart, u16 uc_dsize)
+ 				current.type = type;
+ 				LOG(LOG_VERBOSE, "Load microcode (%s) type: %d crc: 0x%08x romname: %s", uc_str, current.type, uc_crc, RSP.romname);
+ 				_makeCurrent(&current);
++				JFGNX_OnMicrocode(current.type, uc_crc);
+ 				return;
+ 			}
+ 
+@@ -562,4 +569,5 @@ void GBIInfo::loadMicrocode(u32 uc_start, u32 uc_dstart, u16 uc_dsize)
+ 
+ 	assert(false && "unknown ucode!!!'n");
+ 	_makeCurrent(&current);
++	JFGNX_OnMicrocode(current.type, uc_crc);
+ }
+diff --git a/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h b/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
+index ff828ca8..513c31d1 100644
+--- a/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
++++ b/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
+@@ -349,7 +349,7 @@ extern "C" {
+ }
+ #elif defined(__MACH__)
+ #include <mach/mach.h>
+-#elif defined(__unix__)
++#elif defined(__unix__) || defined(__SWITCH__)
+ #include <semaphore.h>
+ #endif
+ 
+@@ -483,7 +483,7 @@ namespace moodycamel
+ 				}
+ 			}
+ 		};
+-#elif defined(__unix__)
++#elif defined(__unix__) || defined(__SWITCH__)
+ 		//---------------------------------------------------------
+ 		// Semaphore (POSIX, Linux)
+ 		//---------------------------------------------------------
+diff --git a/src/RSP.h b/src/RSP.h
+index bf3ba27e..76d10115 100644
+--- a/src/RSP.h
++++ b/src/RSP.h
+@@ -22,7 +22,10 @@ extern RSPInfo RSP;
+ extern u32 DepthClearColor;
+ extern u32 rectDepthBufferCopyFrame;
+ 
+-#define RSP_SegmentToPhysical( segaddr ) ((gSP.segment[(segaddr >> 24) & 0x0F] + (segaddr & RDRAMSize)) & RDRAMSize)
++// JetForceGemini-NX: 512 MiB RDRAM. Offset is 24-bit; the resolved address is
++// masked with RDRAMSize in switch/gliden64_jfg.cpp (not 0x00FFFFFF).
++u32 RSP_SegmentToPhysicalEx(u32 segaddr);
++#define RSP_SegmentToPhysical( segaddr ) RSP_SegmentToPhysicalEx(segaddr)
+ 
+ void RSP_Init();
+ void RSP_ProcessDList();
+diff --git a/src/Textures.cpp b/src/Textures.cpp
+index 847289ab..17485fd9 100644
+--- a/src/Textures.cpp
++++ b/src/Textures.cpp
+@@ -804,7 +804,8 @@ void TextureCache::_checkHdTexLimit()
+ 
+ void TextureCache::_checkCacheSize()
+ {
+-	if (m_textures.size() >= m_maxCacheSize) {
++	// Cap is 8000 (nv transfermem 32 MiB). Loop so a later runtime cap still drains.
++	while (!m_textures.empty() && m_textures.size() >= m_maxCacheSize) {
+ 		CachedTexture& clsTex = m_textures.back();
+ 		if (clsTex.bHDTexture)
+ 			m_hdTexCacheSize -= clsTex.textureBytes;
+diff --git a/src/Textures.h b/src/Textures.h
+index b129458f..99cb7c1e 100644
+--- a/src/Textures.h
++++ b/src/Textures.h
+@@ -113,9 +113,9 @@ private:
+ 	std::vector<u32> m_tempTextureHolder;
+ 
+ #ifdef VC
+-	const size_t m_maxCacheSize = 1500u;
++	size_t m_maxCacheSize = 1500u;
+ #else
+-	const size_t m_maxCacheSize = 8000u;
++	size_t m_maxCacheSize = 8000u;
+ #endif
+ 	u64 m_hdTexCacheSize = 0u;
+ };
+diff --git a/src/uCodes/F3D.cpp b/src/uCodes/F3D.cpp
+index bc6bbffc..43682075 100644
+--- a/src/uCodes/F3D.cpp
++++ b/src/uCodes/F3D.cpp
+@@ -150,7 +150,7 @@ void F3D_MoveWord( u32 w0, u32 w1 )
+ 			gSPClipRatio( w1 );
+ 			break;
+ 		case G_MW_SEGMENT:
+-			gSPSegment( _SHIFTR( w0, 10, 4 ), w1 & 0x00FFFFFF );
++			gSPSegment( _SHIFTR( w0, 10, 4 ), w1 ); // F3DJFG; masked in RSP_SegmentToPhysicalEx
+ 			break;
+ 		case G_MW_FOG:
+ /*			u32 fm, fo, min, max;

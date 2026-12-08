@@ -1,0 +1,37 @@
+# Bind-mount this repo at /work. The Artix host is typically a private udisks
+# mount under /run/media: use a plain bind. Do not set bind-propagation: rslave
+# (Docker rejects it: "not a shared or slave mount"). Do not add :z unless the
+# host is SELinux Enforcing.
+#
+# switch-sdk: root inside the container (needs /opt/devkitpro); the entrypoint
+#   chowns /work/build back to HOST_UID:HOST_GID.
+#
+# CODEGEN_POLICY=host-only: RecompiledFuncs/ and rsp/aspMain.cpp are NOT in
+# this image. When JFG_PC_RECOMP points at the PC recomp tree, scripts/switch-sh
+# also loads docker-compose.recomp.yml (see that file). The ROM is never mounted.
+#
+# nxlink: scripts/nxlink.sh → docker run --network host (not compose run --network).
+
+name: jetforcegemini-nx
+
+services:
+  switch-sdk:
+    image: jetforcegemini-nx-switch-sdk:20260219
+    build:
+      context: docker
+      dockerfile: switch-sdk.Dockerfile
+    working_dir: /work
+    environment:
+      JFGNX_IN_CONTAINER: "1"
+      JFGNX_SWITCH_SDK: "1"
+      DEVKITPRO: /opt/devkitpro
+      HOST_UID: "${HOST_UID:-1000}"
+      HOST_GID: "${HOST_GID:-1000}"
+      JFG_PC_RECOMP: "${JFG_PC_RECOMP:-}"
+      JFGNX_RECOMPILED_FUNCS_DIR: /work/RecompiledFuncs
+    volumes:
+      - type: bind
+        source: .
+        target: /work
+    stdin_open: true
+    tty: true

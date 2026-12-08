@@ -3,12 +3,19 @@
 #
 #   files.cpp: Switch save rotation via rename+remove (libstdc++ copy_file
 #              ends in fchmod, which the libnx SD driver rejects with ENOSYS)
+#   pi.cpp: nx_log save init/load/empty/wrote/write-failed; drain update_save_file
+#           after the saving thread loop (HOME / SDL_QUIT)
 #   error_handling.cpp: std::_Exit on __SWITCH__ (no std::quick_exit)
 #   threads.cpp / timer.cpp / recomp.cpp: join N64 host threads and the timer
 #               thread on quit so returning to hbloader does not abort 0xD401
+#   sp.cpp: nx_log osSpTaskStartGo type/data_ptr on Switch (throttled)
+#   events.cpp: coalesce stale ScreenUpdateActions so vsync presents cannot
+#               starve SpTaskAction (H7). VI thread waits on display vsync
+#               (jfgnx_wait_vsync) on Switch; timer sleep if vi refused.
+#               ScreenUpdateAction is still enqueued before update_vi (PC order).
 #
-# Intentionally omitted vs Goemon: events.cpp vsync / GLideN64 claim_screen_update,
-# pi.cpp save logs, pak.cpp osPfsReadWriteFile logs.
+# Intentionally omitted vs Goemon: GLideN64 claim_screen_update (60 fps interp),
+# enqueue/update_vi invert, pak.cpp osPfsReadWriteFile logs.
 #
 diff --git a/librecomp/src/files.cpp b/librecomp/src/files.cpp
 index af6f18d..b94dc31 100644
@@ -40,6 +47,79 @@ index af6f18d..b94dc31 100644
      return true;
 +#endif
  }
+diff --git a/librecomp/src/pi.cpp b/librecomp/src/pi.cpp
+index 43509ba..b8a921f 100644
+--- a/librecomp/src/pi.cpp
++++ b/librecomp/src/pi.cpp
+@@ -11,6 +11,10 @@
+ #include <ultramodern/ultra64.h>
+ #include <ultramodern/ultramodern.hpp>
+ 
++#ifdef __SWITCH__
++extern "C" void nx_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++#endif
++
+ static std::vector<uint8_t> rom;
+ 
+ bool recomp::is_rom_loaded() {
+@@ -129,7 +133,14 @@ void update_save_file() {
+         saving_failed = !recomp::finalize_output_file_with_backup(ultramodern::get_save_file_path());
+     }
+     if (saving_failed) {
++#ifdef __SWITCH__
++        nx_log("save write failed path=%s", ultramodern::get_save_file_path().string().c_str());
++#endif
+         ultramodern::error_handling::message_box("Failed to write to the save file. Check your file permissions and whether the save folder has been moved to Dropbox or similar, as this can cause issues.");
++#ifdef __SWITCH__
++    } else {
++        nx_log("save wrote %s", ultramodern::get_save_file_path().string().c_str());
++#endif
+     }
+ }
+ 
+@@ -160,6 +171,8 @@ void saving_thread_func(RDRAM_ARG1) {
+             save_context.swap_file_ready_sempahore.signal();
+         }
+     }
++    // Drain a last save_write that raced with exited (HOME / SDL_QUIT).
++    update_save_file();
+ }
+ 
+ void save_write_ptr(const void* in, uint32_t offset, uint32_t count) {
+@@ -233,10 +246,21 @@ void read_save_file() {
+     std::ifstream save_file = recomp::open_input_file_with_backup(save_file_path, std::ios_base::binary);
+     if (save_file.good()) {
+         save_file.read(save_context.save_buffer.data(), save_context.save_buffer.size());
++#ifdef __SWITCH__
++        std::error_code exists_ec;
++        if (std::filesystem::exists(save_file_path, exists_ec)) {
++            nx_log("save loaded %s", save_file_path.string().c_str());
++        } else {
++            nx_log("save loaded %s.bak", save_file_path.string().c_str());
++        }
++#endif
+     }
+     else {
+         // Otherwise clear the save file to all zeroes.
+         std::fill(save_context.save_buffer.begin(), save_context.save_buffer.end(), 0);
++#ifdef __SWITCH__
++        nx_log("save empty (zeros) path=%s", save_file_path.string().c_str());
++#endif
+     }
+ }
+ 
+@@ -245,6 +269,11 @@ void ultramodern::init_saving(RDRAM_ARG1) {
+ 
+     save_context.save_buffer.resize(get_save_size(recomp::get_save_type()));
+ 
++#ifdef __SWITCH__
++    nx_log("save init path=%s size=%zu", ultramodern::get_save_file_path().string().c_str(),
++           save_context.save_buffer.size());
++#endif
++
+     read_save_file();
+ 
+     save_context.saving_thread = std::thread{saving_thread_func, PASS_RDRAM};
 diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
 index 6deea59..f94e020 100644
 --- a/librecomp/src/recomp.cpp
@@ -86,6 +166,39 @@ index 6deea59..f94e020 100644
      ultramodern::join_saving_thread();
      
      // Free rdram.
+diff --git a/librecomp/src/sp.cpp b/librecomp/src/sp.cpp
+index ae0f44f..eee8cad 100644
+--- a/librecomp/src/sp.cpp
++++ b/librecomp/src/sp.cpp
+@@ -3,6 +3,11 @@
+ #include <ultramodern/ultramodern.hpp>
+ #include "recomp.h"
+ 
++#ifdef __SWITCH__
++#include <atomic>
++extern "C" void nx_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++#endif
++
+ extern "C" void osSpTaskLoad_recomp(uint8_t* rdram, recomp_context* ctx) {
+     // Nothing to do here
+ }
+@@ -12,6 +17,16 @@ bool dump_frame = false;
+ extern "C" void osSpTaskStartGo_recomp(uint8_t* rdram, recomp_context* ctx) {
+     //printf("[sp] osSpTaskStartGo(0x%08X)\n", (uint32_t)ctx->r4);
+     OSTask* task = TO_PTR(OSTask, ctx->r4);
++#ifdef __SWITCH__
++    {
++        static std::atomic<uint32_t> hits{0};
++        const uint32_t n = hits.fetch_add(1, std::memory_order_relaxed) + 1;
++        if (n == 1 || (n % 60) == 0) {
++            nx_log("osSpTaskStartGo #%u type=%u data_ptr=0x%08X", n, task->t.type,
++                   (uint32_t)task->t.data_ptr);
++        }
++    }
++#endif
+     if (task->t.type == M_GFXTASK) {
+         //printf("[sp] Gfx task: %08X\n", (uint32_t)ctx->r4);
+     } else if (task->t.type == M_AUDTASK) {
 diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
 index 57db6f6..b542577 100644
 --- a/ultramodern/include/ultramodern/ultramodern.hpp
@@ -126,6 +239,84 @@ index 8ca779e..57aa43f 100644
      std::_Exit(exit_status);
  #else
      std::quick_exit(exit_status);
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 39799c2..f525033 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -136,6 +136,16 @@ static struct {
+     moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
+ } events_context{};
+ 
++// GLideN64 presents with vsync on the gfx thread. ScreenUpdateActions then
++// pile up and starve SpTaskAction (H7: SCHED blocks in parsed.wait, no
++// send_dl). Skip a present when a newer update is already queued.
++static std::atomic_int pending_screen_updates{0};
++
++#ifdef __SWITCH__
++extern "C" void nx_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++extern "C" bool jfgnx_wait_vsync();
++#endif
++
+ ultramodern::renderer::ViRegs* ultramodern::renderer::get_vi_regs() {
+     return &events_context.vi.update_screen_regs;
+ }
+@@ -205,7 +215,13 @@ void vi_thread_func() {
+             // printf("Skipping the next VI wait\n");
+             next = std::chrono::high_resolution_clock::now();
+         }
++#ifdef __SWITCH__
++        if (!jfgnx_wait_vsync()) {
++            ultramodern::sleep_until(next);
++        }
++#else
+         ultramodern::sleep_until(next);
++#endif
+         auto time_now = ultramodern::time_since_start();
+         // Calculate how many VIs have passed
+         uint64_t new_total_vis = (time_now * (60 * ultramodern::get_speed_multiplier()) / 1000ms) + 1;
+@@ -223,6 +239,7 @@ void vi_thread_func() {
+ 
+         // Queue a screen update for the graphics thread with the current VI register state.
+         // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
++        pending_screen_updates.fetch_add(1);
+         events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+ 
+         // Update VI registers and swap VI modes.
+@@ -433,6 +450,18 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+             }
+             else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
+                 events_context.vi.update_screen_regs = screen_update_action->regs;
++                // fetch_sub returns the previous count. >1 means a newer update is
++                // already queued — skip the present so gfx tasks can drain.
++                if (pending_screen_updates.fetch_sub(1) > 1) {
++#ifdef __SWITCH__
++                    static bool logged_skip = false;
++                    if (!logged_skip) {
++                        logged_skip = true;
++                        nx_log("gfx queue: coalescing stale screen updates");
++                    }
++#endif
++                    continue;
++                }
+                 renderer_context->update_screen();
+                 display_refresh_rate = renderer_context->get_display_framerate();
+                 resolution_scale = renderer_context->get_resolution_scale();
+@@ -610,6 +639,15 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
+ 
+     // Send gfx tasks to the graphics action queue
+     if (task->t.type == M_GFXTASK) {
++#ifdef __SWITCH__
++        static bool logged_gfx = false;
++        if (!logged_gfx) {
++            logged_gfx = true;
++            nx_log("submit GFX task data_ptr=0x%08X data_size=%u",
++                   static_cast<unsigned>(task->t.data_ptr),
++                   static_cast<unsigned>(task->t.data_size));
++        }
++#endif
+         moodycamel::LightweightSemaphore parsed{ 0 };
+         events_context.action_queue.enqueue(SpTaskAction{ *task, &parsed });
+         parsed.wait();
 diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
 index 812c556..f107669 100644
 --- a/ultramodern/src/threads.cpp

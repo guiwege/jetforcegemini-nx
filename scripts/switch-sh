@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Drop into (or run a command in) the switch-sdk container.
+# Pass --network-host as the first argument for nxlink / LAN debug.
+# Artix docker compose often rejects `run --network`; host-network uses docker run.
+#
+# When JFG_PC_RECOMP has RecompiledFuncs/ + rsp/aspMain.cpp, those are bind-mounted
+# over /work (CODEGEN_POLICY=host-only). Hello does not need that mount.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/common.sh
+source "${ROOT}/scripts/common.sh"
+
+if in_container; then
+  die "already inside a container; run the command directly"
+fi
+
+require_cmd docker
+# UID is bash-readonly; copy into HOST_UID so compose interpolates without export UID.
+export HOST_UID="${UID:-$(id -u)}"
+export HOST_GID="${GID}"
+export GID
+export JFG_PC_RECOMP
+
+ensure_image() {
+  if docker image inspect "${SWITCH_SDK_IMAGE}" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "== building ${SWITCH_SDK_IMAGE} =="
+  compose build switch-sdk
+}
+
+if recomp_mounts_ok; then
+  echo "== JFG_PC_RECOMP ${JFG_PC_RECOMP} (RecompiledFuncs + rsp/aspMain.cpp) =="
+else
+  echo "== JFG_PC_RECOMP ${JFG_PC_RECOMP} (corpus not mounted; hello is fine, game CMake will FATAL) =="
+fi
+
+if [[ "${1:-}" == "--network-host" ]]; then
+  shift
+  if (($# == 0)); then
+    set -- bash
+  fi
+  ensure_image
+  docker_tty=()
+  if [[ -t 0 ]]; then
+    docker_tty+=(-it)
+  else
+    docker_tty+=(-i)
+  fi
+  extra_vols=()
+  mapfile -t extra_vols < <(recomp_docker_run_volumes)
+  exec docker run --rm "${docker_tty[@]}" --network host \
+    -v "${ROOT}:/work" -w /work \
+    "${extra_vols[@]}" \
+    -e JFGNX_IN_CONTAINER=1 \
+    -e JFGNX_SWITCH_SDK=1 \
+    -e DEVKITPRO=/opt/devkitpro \
+    -e "HOST_UID=${HOST_UID}" \
+    -e "HOST_GID=${HOST_GID}" \
+    -e "JFG_PC_RECOMP=${JFG_PC_RECOMP}" \
+    -e JFGNX_RECOMPILED_FUNCS_DIR=/work/RecompiledFuncs \
+    "${SWITCH_SDK_IMAGE}" \
+    "$@"
+fi
+
+ensure_image
+
+tty_args=()
+if [[ ! -t 0 ]]; then
+  tty_args+=(-T)
+fi
+if (($# == 0)); then
+  set -- bash
+fi
+compose run --rm "${tty_args[@]}" switch-sdk "$@"

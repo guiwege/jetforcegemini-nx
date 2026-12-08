@@ -1,0 +1,16 @@
+# Overlay for CODEGEN_POLICY=host-only. Loaded by scripts/switch-sh when
+# ${JFG_PC_RECOMP}/RecompiledFuncs and ${JFG_PC_RECOMP}/rsp/aspMain.cpp exist.
+# Default JFG_PC_RECOMP is the Linux PC recomp tree (see scripts/common.sh).
+# Do not bind-mount the ROM (bin/*.z64) or the rest of the PC tree.
+
+services:
+  switch-sdk:
+    volumes:
+      - type: bind
+        source: ${JFG_PC_RECOMP}/RecompiledFuncs
+        target: /work/RecompiledFuncs
+        read_only: true
+      - type: bind
+        source: ${JFG_PC_RECOMP}/rsp/aspMain.cpp
+        target: /work/rsp/aspMain.cpp
+        read_only: true

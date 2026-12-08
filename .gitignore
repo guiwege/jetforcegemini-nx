@@ -1,0 +1,101 @@
+# Legal / copyright — never publish these
+# (Rareware game data, official art, Nintendo keys/firmware, extracted assets)
+
+# Cartridge dumps (any endianness / container) and decompressed codegen images.
+*.z64
+*.n64
+*.v64
+*.rom
+baserom*
+*decompressed*.z64
+
+# CODEGEN_POLICY=host-only: Docker bind-mounts the PC corpus; never commit it.
+RecompiledFuncs/
+RecompiledPatches/
+generated/
+rsp/aspMain.cpp
+
+# Official marketing / box art (not Switch captures in docs/)
+*boxart*
+*cover-art*
+
+# Assets extracted from the ROM (texture packs, audio rips). Root-only audio
+# so third-party samples under lib/ are not ignored.
+*.htc
+*.hts
+*.pak
+/*.wav
+/*.mp3
+/*.ogg
+
+# Patched ROM payloads if dropped next to a dump
+/*.ips
+/*.bps
+/*.ups
+
+# Nintendo keys, firmware, and console dumps (sharing these is illegal)
+prod.keys
+title.keys
+console.keys
+*.keys
+BOOT0
+BOOT1
+pkg1
+pkg2
+fuse.bin
+*.nsp
+*.xci
+*.nsz
+*.ncz
+pifrom*
+IPL.bin
+
+# User data and caches derived from the game
+saves/
+*.eep
+*.sra
+*.fla
+*.mpk
+shaders/
+nx_options.txt
+imgui.ini
+rt64.log
+recompcontrollerdb.txt
+
+# Generic secrets
+.env
+.env.*
+credentials.json
+*.pem
+id_rsa
+id_ed25519
+
+# Internal Cursor plans — not for a public repo
+.cursor/
+
+# Build noise
+/build/
+/build-*/
+/sdmc-staging/
+/logs/
+/bin/
+/dist/
+*.nro
+*.nacp
+*.o
+*.elf
+compile_commands.json
+*.log
+
+# Host recompiler binaries
+N64Recomp
+RSPRecomp
+
+# Editor / OS
+.DS_Store
+.cache/
+.idea/
+.vscode/
+*.code-workspace
+*~
+*.swp

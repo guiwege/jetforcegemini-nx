@@ -1,0 +1,120 @@
+// Symbols the host allowlist still calls that live in denylist TUs
+// (Lua / RmlUi / launcher / music / pack install / F9 tick / overlay) on PC.
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "jfg_api.h"
+#include "jfg_game.h"
+#include "jfg_hooks.h"
+#include "jfg_options.h"
+#include "jfg_port.h"
+#include "nx_log.hpp"
+
+void jfg_note_code_mods(); // jfg_mods.cpp (C++ linkage)
+extern "C" void jfg_locale_tick(recomp_context* ctx);
+extern "C" void jfg_register_music_mods(void) {}  // jfg_music.cpp (denylist)
+extern "C" void jfg_register_script_mods(void) {} // jfg_lua.cpp (denylist)
+
+namespace jfg::overlay {
+void register_api() {}
+void frame_done() {}
+float overlay_width() {
+    return 320.0f;
+}
+} // namespace jfg::overlay
+
+namespace jfg {
+
+bool g_story_skip_pending = false;
+bool g_reset_pending = false;
+bool g_reset_press_start = false;
+
+void launch_tick(recomp_context*) {}
+void music_tick(recomp_context*) {}
+void lua_tick(recomp_context*) {}
+bool lua_overlay_text(std::string&, float&) {
+    return false;
+}
+void music_force(const std::string&, const std::string&) {}
+
+void request_warp(int level, int character, int entrance, int) {
+    g.warp_level = level;
+    g.warp_character = character;
+    g.warp_entrance = entrance;
+    g.pending_warp = true;
+}
+
+void delete_replaced_packs() {}
+
+bool start_new_player_profile() {
+    return false;
+}
+void profile_autosave() {}
+void debug_profile_tick() {}
+void tools_game_tick(recomp_context*) {}
+
+void overlay_set_image(int, int, int, std::vector<uint32_t>) {}
+void overlay_draw(int, float, float, float, float, uint32_t) {}
+void overlay_size_now(float* out) {
+    if (out == nullptr) {
+        return;
+    }
+    out[0] = 320.0f;
+    out[1] = 240.0f;
+}
+
+// jfg_music.cpp (denylist). Wrappers in jfg_api / jfg_diagnostics still call these.
+void sound_replaced_play(recomp_context*, uint32_t, uint32_t, bool, bool, float, float, float) {}
+void sound_replaced_stop(uint32_t) {}
+
+} // namespace jfg
+
+extern "C" void jfg_debug_frame(uint8_t* rdram, recomp_context* ctx) {
+    jfg::g_rdram = rdram;
+    {
+        uint32_t n = 0;
+        static std::atomic<uint32_t> hits{0};
+        if (nx_log_nth(hits, &n)) {
+            nx_log("jfg_debug_frame #%u (MAIN tick)", n);
+        }
+    }
+    static bool noted = false;
+    if (!noted) {
+        noted = true;
+        jfg_note_code_mods();
+    }
+    jfg::api::fire(rdram, ctx, jfg::api::Event::GameTick, (int32_t)jfg::rd32(jfg::ADDR_delayDat));
+    jfg::api::mod_camera_tick();
+    jfg::jfg_camera_restore();
+    jfg::load_options();
+    jfg::update_dump_folder();
+    jfg::apply_no_lod(ctx);
+    jfg::apply_weapons();
+    jfg::auto_save_tick(ctx);
+    jfg::gameplay_tick();
+    jfg::tribal_saves_tick();
+    jfg::weapons::tick(ctx);
+    jfg_locale_tick(ctx);
+    jfg::worldmap_tick();
+}
+
+extern "C" int jfg_launch_arg(int, char**, int*) {
+    return 0;
+}
+
+extern "C" int jfg_launch_ready(bool* skip_launcher) {
+    if (skip_launcher) {
+        *skip_launcher = true;
+    }
+    return 1;
+}
+
+extern "C" void jfg_tools_ui_frame(void) {}
+extern "C" void jfg_tools_key(int, int, int) {}
+
+extern "C" int jfg_renderer_adds_frames(void) {
+    return 0;
+}
