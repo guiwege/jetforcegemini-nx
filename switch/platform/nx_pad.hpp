@@ -45,6 +45,9 @@ struct NxPad {
     float ly = 0.0f;
     float rx = 0.0f;
     float ry = 0.0f;
+    // ZL/ZR analog axes in [0, 1] (jfg_pad_state / mods).
+    float zl = 0.0f;
+    float zr = 0.0f;
 };
 
 // + alone is the game's Start; − and + together is reserved for NX Options.

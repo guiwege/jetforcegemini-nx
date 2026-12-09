@@ -168,7 +168,7 @@ void set_background_input_mode(BackgroundInputMode mode) {
 }
 
 bool game_input_disabled() {
-    return false;
+    return jfgnx_menu_owns_pad();
 }
 bool all_input_disabled() {
     return false;

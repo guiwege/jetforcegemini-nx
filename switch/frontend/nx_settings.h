@@ -1,5 +1,7 @@
 // NX Options persisted to sdmc:/switch/jetforcegemini-nx/nx_options.txt.
-// Display values are snapshotted at startup; volume and rumble apply immediately.
+// Display values are snapshotted at startup; volume, rumble, and pad controls apply immediately.
+// Pad control defaults are the PC Modern profile without mouse_keyboard / mouse_*.
+// Keys missing from an older nx_options.txt keep those defaults (Dual Stick On).
 #pragma once
 
 #include <initializer_list>
@@ -13,6 +15,24 @@ enum class Setting {
     MasterVolume,
     ClockProfile,
     Rumble,
+    DualStick,
+    DualLayout,
+    SwapTriggers,
+    InvertCameraY,
+    InvertAimY,
+    Sprint,
+    SprintSpeed,
+    MoveSpeed,
+    NormalizeDiagonal,
+    AimEvenSpeed,
+    CameraCollision,
+    CameraSpeedH,
+    CameraSpeedV,
+    CameraDistance,
+    AimShoulder,
+    AimCentered,
+    AimJump,
+    AimSpeed,
     MenuTheme,
     MenuOpacity,
     MenuSize,
@@ -36,8 +56,10 @@ struct SettingInfo {
 
 const SettingInfo &info(Setting setting);
 int get(Setting setting);
-// Clamps to the setting's range.
+// Clamps to the setting's range. Pad control rows also copy into jfg::g.
 void set(Setting setting, int value);
+// Dual Stick … Aim Speed → jfg::g. mouse_keyboard stays off (no mouse/keyboard on NX).
+void apply_jfg_controls_from_nx();
 // Defaults, then the saved file: call once at startup, before the game reads any setting.
 void load();
 void save();

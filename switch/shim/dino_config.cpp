@@ -45,6 +45,7 @@ void load_config() {
     ultramodern::renderer::set_graphics_config(gfx);
 
     jfg::g.widescreen = nx::widescreen();
+    nx::apply_jfg_controls_from_nx();
 
     nx_log("load_config: AR=%s nativeRes=%d (nx_options.txt)", nx::widescreen() ? "16:9" : "4:3",
            nx::resolution_factor());

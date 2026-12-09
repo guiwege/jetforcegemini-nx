@@ -81,7 +81,7 @@ void reset();
 const char *key(Button button, int slot);
 
 // A slot fires its N64 bit when its source is held. C-buttons stay on the
-// right stick (no Analog Camera option).
-uint16_t to_n64_buttons(const NxPad &pad);
+// right stick unless skip_rstick_dirs (Dual Stick On, Dual Layout Off: analog).
+uint16_t to_n64_buttons(const NxPad &pad, bool skip_rstick_dirs = false);
 
 } // namespace nx::bindings

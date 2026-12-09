@@ -94,6 +94,7 @@ extern "C" void jfg_debug_frame(uint8_t* rdram, recomp_context* ctx) {
     // nx_options.txt wins over jfg_port_options.txt in CWD. Do not save the
     // NX menu into that file.
     jfg::g.widescreen = nx::widescreen();
+    nx::apply_jfg_controls_from_nx();
     jfg::update_dump_folder();
     jfg::apply_no_lod(ctx);
     jfg::apply_weapons();

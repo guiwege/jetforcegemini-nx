@@ -1,5 +1,6 @@
 #include "nx_settings.h"
 
+#include "jfg_options.h"
 #include "nx_bindings.h"
 #include "nx_log.hpp"
 
@@ -21,7 +22,7 @@ constexpr const char *SETTINGS_PATH = NX_SETTINGS_PATH;
 constexpr int COUNT = static_cast<int>(nx::Setting::Count);
 constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 
-// Order follows nx::Setting. No frame_rate, music/sfx, analog camera, FOV, or cheats.
+// Order follows nx::Setting. No frame_rate, music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
      "16:9 fills the 1280x720 screen. 4:3 is the original framing, with black bars. "
@@ -40,6 +41,49 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      "1785/768/1600 if Docked GPU does not stick.",
      1, {"Console Default", "Docked GPU in Handheld", "Horizon OC Docked Clocks", "CPU Boost (Horizon OC)"}},
     {"Controls", "rumble", "Rumble", "Rumble strength.", 25, {}, 0, 100, 5, false, "%"},
+    {"Controls", "dual_stick", "Dual Stick",
+     "On: left stick runs relative to the camera; right stick orbits, and aims while ZL is held. Off: the "
+     "1999 NSO map (right stick is C: jump, crouch, sidestep). Menus, cutscenes, Floyd, and races stay on "
+     "the original layout.",
+     1, OFF_ON},
+    {"Controls", "dual_layout", "Dual Layout",
+     "Built-in Modern map instead of the Controller bindings tab: ZL aim, ZR fire, printed B jump, printed A "
+     "crouch, L3 sprint. Only used while Dual Stick is on.",
+     1, OFF_ON},
+    {"Controls", "swap_triggers", "Swap Triggers", "ZR aims and ZL fires.", 0, OFF_ON},
+    {"Controls", "invert_camera_y", "Invert Camera Y",
+     "Dual stick: right stick up lowers the camera instead of raising the view.", 0, OFF_ON},
+    {"Controls", "invert_aim_y", "Invert Aim Y",
+     "Dual stick: right stick up aims down (the original flight-stick style).", 0, OFF_ON},
+    {"Controls", "sprint", "Sprint",
+     "Hold L3 to run faster. In the built-in Dual Layout, L3 then sprints instead of crouching; printed A "
+     "still crouches.",
+     1, OFF_ON},
+    {"Controls", "sprint_speed", "Sprint Speed", "Ground speed while L3 is held, on top of Movement Speed.", 160,
+     {}, 100, 200, 10, false, "%"},
+    {"Controls", "move_speed", "Movement Speed", "How fast the character moves over the ground.", 110, {}, 50,
+     200, 10, false, "%"},
+    {"Controls", "normalize_diagonal", "Normalize Diagonal",
+     "A diagonal run is no faster than running straight (the original game adds the two speeds).", 1, OFF_ON},
+    {"Controls", "aim_even_speed", "Even Aim Walk",
+     "While aiming, walk as fast sideways and backwards as forwards.", 1, OFF_ON},
+    {"Controls", "camera_collision", "Camera Collision",
+     "Dual stick: the camera stays inside the level instead of going through walls.", 1, OFF_ON},
+    {"Controls", "camera_speed_h", "Camera Left/Right", "Dual stick: how fast the right stick turns the camera.",
+     134, {}, 10, 200, 1, false, "%"},
+    {"Controls", "camera_speed_v", "Camera Up/Down",
+     "Dual stick: how fast the right stick moves the camera up and down.", 107, {}, 10, 200, 1, false, "%"},
+    {"Controls", "camera_distance", "Camera Distance",
+     "Dual stick: how far back the camera sits, as a share of the game's own distance. Lower is closer.", 100,
+     {}, 50, 200, 10, false, "%"},
+    {"Controls", "aim_shoulder", "Shoulder Aim",
+     "While aiming, the view is from over the character's right shoulder.", 1, OFF_ON},
+    {"Controls", "aim_centered", "Centered Reticle",
+     "While aiming, the view turns at once and the reticle stays in the middle.", 1, OFF_ON},
+    {"Controls", "aim_jump", "Jump While Aiming",
+     "The jump button jumps while aiming instead of zooming. Zoom with the D-pad.", 1, OFF_ON},
+    {"Controls", "aim_speed", "Aim Speed", "How fast the stick turns the view / moves the reticle while aiming.",
+     100, {}, 10, 200, 10, false, "%"},
     {"Menu", "menu_theme", "Menu Theme", "Colors of this menu: orange or gray.", 0, {"Orange", "Gray"}},
     {"Menu", "menu_opacity", "Menu Opacity", "How much of the game shows through this menu: less is more.", 95,
      {}, 50, 100, 5, false, "%"},
@@ -47,6 +91,8 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      {"Small", "Medium", "Large"}},
 };
 static_assert(sizeof(SETTINGS) / sizeof(SETTINGS[0]) == static_cast<size_t>(COUNT));
+static_assert(static_cast<int>(nx::Setting::Rumble) + 1 == static_cast<int>(nx::Setting::DualStick));
+static_assert(static_cast<int>(nx::Setting::AimSpeed) + 1 == static_cast<int>(nx::Setting::MenuTheme));
 
 std::atomic<int> values[COUNT];
 int startup_values[COUNT];
@@ -85,8 +131,37 @@ int nx::get(Setting setting) {
     return values[index(setting)].load(std::memory_order_relaxed);
 }
 
+void nx::apply_jfg_controls_from_nx() {
+    jfg::g.dual_stick = get(Setting::DualStick) != 0;
+    jfg::g.dual_layout = get(Setting::DualLayout) != 0;
+    jfg::g.swap_triggers = get(Setting::SwapTriggers) != 0;
+    jfg::g.invert_camera_y = get(Setting::InvertCameraY) != 0;
+    jfg::g.invert_aim_y = get(Setting::InvertAimY) != 0;
+    jfg::g.sprint = get(Setting::Sprint) != 0;
+    jfg::g.sprint_speed = get(Setting::SprintSpeed);
+    jfg::g.move_speed = get(Setting::MoveSpeed);
+    jfg::g.normalize_diagonal = get(Setting::NormalizeDiagonal) != 0;
+    jfg::g.aim_even_speed = get(Setting::AimEvenSpeed) != 0;
+    jfg::g.camera_collision = get(Setting::CameraCollision) != 0;
+    jfg::g.camera_speed_h = get(Setting::CameraSpeedH);
+    jfg::g.camera_speed_v = get(Setting::CameraSpeedV);
+    jfg::g.camera_distance = get(Setting::CameraDistance);
+    jfg::g.aim_shoulder = get(Setting::AimShoulder) != 0;
+    jfg::g.aim_centered = get(Setting::AimCentered) != 0;
+    jfg::g.aim_jump = get(Setting::AimJump) != 0;
+    jfg::g.aim_speed = get(Setting::AimSpeed);
+    // Modern-without-mouse: leftover jfg_port_options.txt must not turn these on.
+    jfg::g.mouse_keyboard = false;
+    jfg::g.sprint_aiming = false;
+    jfg::g.sprint_swimming = false;
+}
+
 void nx::set(Setting setting, int value) {
     values[index(setting)].store(clamp_value(info(setting), value), std::memory_order_relaxed);
+    // Dual Stick Off in the menu must hit NSO on the input thread without Restart.
+    if (setting >= Setting::DualStick && setting <= Setting::AimSpeed) {
+        apply_jfg_controls_from_nx();
+    }
 }
 
 int nx::at_startup(Setting setting) {

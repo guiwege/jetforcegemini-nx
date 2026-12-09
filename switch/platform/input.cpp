@@ -1,12 +1,14 @@
 #include "input.hpp"
 
 #include "input/input.hpp"
+#include "jfg_hooks.h"
 #include "nx_bindings.h"
 #include "nx_log.hpp"
 #include "nx_menu.h"
 
 #include <SDL.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -59,18 +61,92 @@ NxPad read_controller(SDL_GameController* controller) {
         }
     }
     // ZL/ZR are analog axes in SDL.
-    if (read_axis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.5f) {
+    pad.zl = std::max(0.0f, read_axis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
+    pad.zr = std::max(0.0f, read_axis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+    if (pad.zl > 0.5f) {
         pad.buttons |= NX_ZL;
     }
-    if (read_axis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.5f) {
+    if (pad.zr > 0.5f) {
         pad.buttons |= NX_ZR;
     }
-    // SDL's Y axes point down; N64 Y points up.
+    // SDL's Y axes point down; N64 Y points up. Do not negate again for jfg_dual_stick.
     pad.lx = read_axis(controller, SDL_CONTROLLER_AXIS_LEFTX);
     pad.ly = -read_axis(controller, SDL_CONTROLLER_AXIS_LEFTY);
     pad.rx = read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
     pad.ry = -read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
     return pad;
+}
+
+// Dual-stick Modern layout (PC Xbox map, SDL positions). Printed Switch:
+// south B jumps, east A crouches, ZL aims, ZR fires, L3 sprints.
+uint16_t modern_n64_buttons(const NxPad& pad) {
+    struct Entry {
+        uint32_t nx;
+        uint16_t n64;
+        bool skip_if_sprint;
+    };
+    static constexpr Entry layout[] = {
+        {NX_ZL, 0x0010, false},     // aim (N64 R)
+        {NX_ZR, 0x2000, false},     // fire (N64 Z)
+        {NX_A, 0x0008, false},      // south: jump (C-Up)
+        {NX_B, 0x0004, false},      // east: crouch (C-Down)
+        {NX_LSTICK, 0x0004, true},  // L3 crouch unless sprint takes it
+        {NX_Y, 0x8000, false},      // north: next weapon (N64 A)
+        {NX_R, 0x8000, false},
+        {NX_X, 0x4000, false},      // west: previous weapon (N64 B)
+        {NX_L, 0x4000, false},
+        {NX_RSTICK, 0x0020, false}, // N64 L
+        {NX_MINUS, 0x0020, false},
+        {NX_PLUS, 0x1000, false},   // Start (NxStartFilter already applied)
+        {NX_UP, 0x0800, false},
+        {NX_DOWN, 0x0400, false},
+        {NX_LEFT, 0x0200, false},
+        {NX_RIGHT, 0x0100, false},
+    };
+    const bool sprint = jfg_sprint_enabled() != 0;
+    uint16_t buttons = 0;
+    for (const Entry& entry : layout) {
+        if (sprint && entry.skip_if_sprint) {
+            continue;
+        }
+        if (pad.buttons & entry.nx) {
+            buttons |= entry.n64;
+        }
+    }
+    return buttons;
+}
+
+// Physical pad bits for mods (JFG_PAD_* in the PC API): Xbox positions, same as NX_*.
+uint32_t jfg_pad_bits(const NxPad& pad) {
+    struct Map {
+        uint32_t nx;
+        uint32_t jfg;
+    };
+    static constexpr Map map[] = {
+        {NX_A, 0x0001},
+        {NX_B, 0x0002},
+        {NX_X, 0x0004},
+        {NX_Y, 0x0008},
+        {NX_L, 0x0010},
+        {NX_R, 0x0020},
+        {NX_ZL, 0x0040},
+        {NX_ZR, 0x0080},
+        {NX_LSTICK, 0x0100},
+        {NX_RSTICK, 0x0200},
+        {NX_MINUS, 0x0400},
+        {NX_PLUS, 0x0800},
+        {NX_UP, 0x1000},
+        {NX_DOWN, 0x2000},
+        {NX_LEFT, 0x4000},
+        {NX_RIGHT, 0x8000},
+    };
+    uint32_t bits = 0;
+    for (const Map& entry : map) {
+        if (pad.buttons & entry.nx) {
+            bits |= entry.jfg;
+        }
+    }
+    return bits;
 }
 
 NxPad copy_snapshot() {
@@ -158,21 +234,48 @@ bool get_n64_input(int controller_num, uint16_t* buttons_out, float* x_out, floa
         return false;
     }
     NxPad pad = copy_snapshot();
+    uint16_t buttons = 0;
+    float lx = 0.0f;
+    float ly = 0.0f;
     if (jfgnx_menu_owns_pad()) {
         // Keep the Start filter in sync so −+ does not replay Start after the menu closes.
         (void)start_filter.apply(pad.buttons, SDL_GetTicks64());
-        pad = NxPad{};
+        jfg_dual_stick_release();
+        jfg_sprint_input(0);
+        jfg_pad_state(0, 0.0f, 0.0f);
     } else {
         pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());
+        lx = pad.lx;
+        ly = pad.ly;
+        const bool dual_stick = jfg_dual_stick_active() != 0;
+        if (dual_stick && jfg_dual_stick_layout() != 0) {
+            buttons = modern_n64_buttons(pad);
+        } else if (dual_stick) {
+            // Bindings, but the right stick is analog — ignore RStick→C slots.
+            buttons = nx::bindings::to_n64_buttons(pad, true);
+        } else {
+            buttons = nx::bindings::to_n64_buttons(pad);
+        }
+        jfg_sprint_input((pad.buttons & NX_LSTICK) != 0);
+        jfg_pad_state(jfg_pad_bits(pad), pad.zl, pad.zr);
+        if (dual_stick) {
+            // NX ry is already up-positive (read_controller negates SDL).
+            jfg_dual_stick(&buttons, &lx, &ly, pad.rx, pad.ry);
+        } else {
+            jfg_input_toggles(&buttons);
+            if (jfg_invert_aim_normal(buttons) != 0) {
+                ly = -ly;
+            }
+        }
     }
     if (buttons_out) {
-        *buttons_out = nx::bindings::to_n64_buttons(pad);
+        *buttons_out = buttons;
     }
     if (x_out) {
-        *x_out = pad.lx;
+        *x_out = lx;
     }
     if (y_out) {
-        *y_out = pad.ly;
+        *y_out = ly;
     }
     return true;
 }

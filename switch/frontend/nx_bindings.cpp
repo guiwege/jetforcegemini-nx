@@ -197,11 +197,14 @@ const char *nx::bindings::key(Button button, int slot) {
     return kFileKeys[button_index(button)][slot];
 }
 
-uint16_t nx::bindings::to_n64_buttons(const NxPad &pad) {
+uint16_t nx::bindings::to_n64_buttons(const NxPad &pad, bool skip_rstick_dirs) {
     uint16_t buttons = 0;
     for (int i = 0; i < kButtonCount; i++) {
         for (int slot = 0; slot < kSlots; slot++) {
             const auto source = static_cast<Source>(table[i][slot].load(std::memory_order_relaxed));
+            if (skip_rstick_dirs && source >= Source::RStickLeft && source <= Source::RStickDown) {
+                continue;
+            }
             if (source_active(source, pad)) {
                 buttons |= kN64Bits[i];
             }

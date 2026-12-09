@@ -119,6 +119,7 @@ void jfg_dual_stick_release(void);
 void jfg_input_toggles(uint16_t* buttons);                               // a mod's toggled buttons (jfg_hero_api.cpp)
 int jfg_sprint_enabled(void);
 void jfg_sprint_input(int held);
+void jfg_pad_state(uint32_t buttons, float left_trigger, float right_trigger);
 // src/renderer/renderer.cpp
 int jfg_texture_dump_active(void);                                     // jfg_texture_packs.cpp
 void jfg_texture_pack_set_count(int count);                            // jfg_texture_packs.cpp

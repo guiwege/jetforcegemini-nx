@@ -22,10 +22,11 @@ other game assets.** You supply the original USA cart dump.
 ## Status
 
 The game plays on Switch with a valid NTSC-U dump and title override: GLideN64
-picture, NSO pad (remappable), 48 kHz audio, and 128 KiB FlashRAM saves that
-match the PC VibinToast build. That is with **Clock Profile** 1 (Docked GPU,
-the default) or [sys-clk](https://github.com/retronx-team/sys-clk) if APM does
-not stick; see [Performance](#performance).
+picture, Dual Stick pad (**On** by default; **Off** is the remappable 1999 NSO
+map), 48 kHz audio, and 128 KiB FlashRAM saves that match the PC VibinToast
+build. That is with **Clock Profile** 1 (Docked GPU, the default) or
+[sys-clk](https://github.com/retronx-team/sys-clk) if APM does not stick; see
+[Performance](#performance).
 
 The game ticks at its original **30 fps**. There is no 60 fps interpolation.
 **4:3** is the default picture. **16:9** fills the screen after Restart and may
@@ -120,8 +121,9 @@ Shader cache, saves, and `nx_options.txt` are created as needed.
 - Saves: `sdmc:/switch/jetforcegemini-nx/saves/jfg-us.bin` (128 KiB FlashRAM,
   the same `.bin` as the PC port, not `.fla` and not Goemon's Controller Pak).
   Copy the `saves/` folder either way to move slots between Switch and PC.
-  A second flush also leaves `jfg-us.bin.bak`. In-game: pause, then **ZL**
-  (N64 Z), or wait for the host auto-save. **HOME** does the final flush.
+  A second flush also leaves `jfg-us.bin.bak`. In-game: pause, then N64 **Z**
+  (**ZR** on the default Modern map, **ZL** on Original), or wait for the host
+  auto-save. **HOME** does the final flush.
 - Settings from NX Options: `nx_options.txt`, written when the menu closes,
   and also before Quit or Restart.
 - To update, replace only `jetforcegemini-nx.nro`. Saves, settings, and the
@@ -148,15 +150,52 @@ Shader cache, saves, and `nx_options.txt` are created as needed.
 ## Controls
 
 SDL reports face buttons by position, not by the label printed on the
-controller. The south button (labeled **B**) is N64 A, and the west button
-(labeled **Y**) is N64 B. Switch A and X have no N64 face button in the
-default map. Pad 0 always reports connected. The table is the default; remap
-on the **Controller bindings** tab in NX Options. NX Options always uses
-printed **A** to confirm and **B** to go back, independent of the game map.
-**R** is still **R** or **ZR** by default.
+controller. The tables below use **printed Switch labels** (south = **B**,
+west = **Y**). NX Options always uses printed **A** to confirm and **B** to
+go back, independent of the game map. Pad 0 always reports connected.
 
-This is the original 1999 layout. Dual-stick from the PC port is not in this
-NRO.
+**Dual Stick is On by default** — the PC Modern pad profile, without mouse
+or keyboard. The left stick moves relative to the camera; the right stick
+orbits, and aims while **ZL** is held. **Dual Stick Off** is the 1999 NSO
+map (right stick = C: jump, crouch, sidestep). The switch applies at once
+(no Restart). Menus, cutscenes, Floyd, and races (for example Mizar) stay
+on the original layout even with Dual Stick On.
+
+There is no mouse or keyboard; nothing is captured from either.
+
+The **Controller bindings** tab remaps the game pad only when Dual Stick is
+Off, or Dual Stick is On and Dual Layout is Off. With Dual Layout On (the
+default), the built-in Modern table is used and bindings do not apply to
+gameplay.
+
+**Minus+Plus** still opens NX Options. While the menu is open the game sees
+a neutral pad (movement and dual-stick are released) until every button is
+up after close. Plus alone still pauses.
+
+### Dual Stick On (default) — Modern
+
+| Switch (printed) | N64 | In Jet Force Gemini |
+|---|---|---|
+| ZL | R | **aim** (hold; right stick moves the reticle / view) |
+| ZR | Z | **fire** |
+| B (south) | C-Up | **jump** |
+| A (east) | C-Down | **crouch** |
+| L3 | — | **sprint** (default). If Sprint is Off in Options, L3 crouches instead |
+| X (north) **or** R | A | next weapon |
+| Y (west) **or** L | B | previous weapon |
+| R3 **or** Minus | L | N64 L |
+| Plus | Start | **pause — does not exit** |
+| Left stick | analog | move relative to the camera |
+| Right stick | analog | orbit the camera; aim while ZL is held |
+| D-pad | D-pad | zoom while aiming |
+| HOME | quit | the only way to leave besides Quit in NX Options; the save thread flushes on exit |
+| Minus+Plus together | Start filtered | **NX Options**; the character stops until the menu closes |
+
+**Swap Triggers** in Controls swaps aim and fire (ZR aims, ZL fires).
+
+### Dual Stick Off — Original (NSO 1999)
+
+Right stick is digital C. Remap on the **Controller bindings** tab.
 
 | Switch | N64 | In Jet Force Gemini |
 |---|---|---|
@@ -182,9 +221,10 @@ Restart / Close sit on the top bar. Restart is enabled when the homebrew
 loader supports `envSetNextLoad` (title override from the Homebrew Menu
 does). The game keeps running (audio included); only the pad is held.
 
-Master volume, rumble, menu theme / opacity / size, Show FPS, and Clock
-Profile apply at once. Aspect ratio and internal resolution apply on the next
-start (Restart in the menu, or HOME and relaunch).
+Master volume, rumble, Dual Stick and the other Controls rows, menu theme /
+opacity / size, Show FPS, and Clock Profile apply at once. Aspect ratio and
+internal resolution apply on the next start (Restart in the menu, or HOME
+and relaunch).
 
 | Section | What you'll find there |
 |---|---|
@@ -192,12 +232,14 @@ start (Restart in the menu, or HOME and relaunch).
 | **Overlays** | Show FPS (presents per second, not game ticks) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
-| **Controls** | Rumble. No Analog Camera; no dual-stick. |
+| **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3) and speeds; camera and aim. No mouse/keyboard. |
 | **Menu** | Orange or gray theme, opacity, size |
 
 The table is the **Settings** tab. The **Controller bindings** tab remaps
 each N64 button to one or two Switch sources (printed labels) and has Reset
-to Default; it is not the Settings **Controls** section above.
+to Default; it is not the Settings **Controls** section above. Bindings
+apply to gameplay only with Dual Layout Off or Dual Stick Off. An older
+`nx_options.txt` without these keys keeps Dual Stick **On**.
 
 The game ticks at its original **30 fps**. There is no interpolated extra
 picture.
@@ -246,7 +288,8 @@ first. `ThreadedVideo` and copy-depth are already off. Camera motion under
   change clocks. Profile 1 may also be a no-op depending on firmware. Use
   sys-clk as above.
 - **Audio:** one Master volume. Music and SFX cannot be set apart.
-- **Controls:** no dual-stick and no analog camera from the PC port.
+- **Controls:** pad only. There is no mouse or keyboard. Dual Stick Off is
+  the 1999 NSO map (right stick = C).
 
 ## Acknowledgements
 

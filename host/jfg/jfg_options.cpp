@@ -134,8 +134,20 @@ void apply_option(const char* key, int value) {
     else if (std::strcmp(key, "move_speed") == 0) g.move_speed = std::clamp(value, 25, 400);
     else if (std::strcmp(key, "sprint") == 0) g.sprint = value != 0;
     else if (std::strcmp(key, "sprint_speed") == 0) g.sprint_speed = std::clamp(value, 100, 300);
-    else if (std::strcmp(key, "sprint_aiming") == 0) g.sprint_aiming = value != 0;
-    else if (std::strcmp(key, "sprint_swimming") == 0) g.sprint_swimming = value != 0;
+    else if (std::strcmp(key, "sprint_aiming") == 0) {
+#ifdef __SWITCH__
+        g.sprint_aiming = false;
+#else
+        g.sprint_aiming = value != 0;
+#endif
+    }
+    else if (std::strcmp(key, "sprint_swimming") == 0) {
+#ifdef __SWITCH__
+        g.sprint_swimming = false;
+#else
+        g.sprint_swimming = value != 0;
+#endif
+    }
     else if (std::strcmp(key, "sprint_swim_speed") == 0) g.sprint_swim_speed = std::clamp(value, 100, 300);
     else if (std::strcmp(key, "normalize_diagonal") == 0) g.normalize_diagonal = value != 0;
     else if (std::strcmp(key, "aim_even_speed") == 0) g.aim_even_speed = value != 0;
@@ -153,7 +165,13 @@ void apply_option(const char* key, int value) {
     else if (std::strcmp(key, "aim_centered") == 0) g.aim_centered = value != 0;
     else if (std::strcmp(key, "aim_jump") == 0) g.aim_jump = value != 0;
     else if (std::strcmp(key, "aim_speed") == 0) g.aim_speed = std::clamp(value, 10, 300);
-    else if (std::strcmp(key, "mouse_keyboard") == 0) g.mouse_keyboard = value != 0;
+    else if (std::strcmp(key, "mouse_keyboard") == 0) {
+#ifdef __SWITCH__
+        g.mouse_keyboard = false;
+#else
+        g.mouse_keyboard = value != 0;
+#endif
+    }
     else if (std::strcmp(key, "mouse_camera_speed") == 0) g.mouse_camera_speed = std::clamp(value, 10, 400);
     else if (std::strcmp(key, "mouse_aim_speed") == 0) g.mouse_aim_speed = std::clamp(value, 10, 400);
     else if (std::strcmp(key, "invert_mouse_y") == 0) g.invert_mouse_y = value != 0;
