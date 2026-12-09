@@ -415,8 +415,8 @@ const char *icon_description(Icon which) {
                    "last save is lost.";
         case Icon::Restart:
             return can_restart()
-                       ? "Restart Game: closes the game and starts it again, to apply the aspect ratio "
-                         "and the resolution. Progress since your last save is lost."
+                       ? "Restart Game: closes the game and starts it again, to apply the aspect ratio, "
+                         "the resolution, and Graphics. Progress since your last save is lost."
                        : "Restart Game: the homebrew loader that started the game cannot start it "
                          "again; use Quit Game.";
         case Icon::Close:

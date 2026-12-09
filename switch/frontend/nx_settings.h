@@ -1,9 +1,9 @@
 // NX Options persisted to sdmc:/switch/jetforcegemini-nx/nx_options.txt.
-// Aspect ratio and resolution are snapshotted at startup; Frame Rate, volume,
-// rumble, and pad controls apply immediately.
+// Aspect ratio, resolution, and Graphics (GLideN64 seed) are snapshotted at
+// startup; Frame Rate, volume, rumble, and pad controls apply immediately.
 // Pad control defaults are the PC Modern profile without mouse_keyboard / mouse_*.
 // Keys missing from an older nx_options.txt keep those defaults (Dual Stick On,
-// Frame Rate 60).
+// Frame Rate 60, Graphics = the Tegra seed).
 #pragma once
 
 #include <initializer_list>
@@ -17,6 +17,13 @@ enum class Setting {
     ShowFps,
     MasterVolume,
     ClockProfile,
+    VerticalSync,
+    CopyAux,
+    Backgrounds,
+    Dither,
+    Clipping,
+    LegacyBlend,
+    IgnoreBgFilter,
     Rumble,
     DualStick,
     DualLayout,
@@ -69,8 +76,10 @@ void save();
 // Value at startup, for the settings that need a restart: what the renderer is actually using.
 int at_startup(Setting setting);
 
+// Choice index 0/1/2 = 1×/2×/3×. Older nx_options.txt stored 0=2×, 1=3× under
+// the key "resolution"; load() remaps that before this is read.
 inline int resolution_factor() {
-    return at_startup(Setting::Resolution) + 2;
+    return at_startup(Setting::Resolution) + 1;
 }
 
 inline bool widescreen() {

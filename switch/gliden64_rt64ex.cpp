@@ -10,6 +10,16 @@
 // unless a camera cut, a divergent second pass, or a frame over the 15 ms
 // budget drops the in-between. The in-between image is shown one VI before
 // the real one. HUD gEX stays the 1-Gfx no-op in gliden64_jfg.cpp.
+//
+// Color ping-pong: one interpCopy blit saves the real image (claim may
+// present it before pass 2). After that, interpSwapColor reattaches slot 0
+// instead of four more blits. Restore only ORs CHANGED_* bits whose GL
+// state actually differs from the saved start-of-list.
+//
+// save_state (gSP/gDP/TMEM), per-vertex CRC and per-Gfx FNV run only when
+// jfgnx_interp_begin_second_pass can still accept this DL (Frame Rate 60,
+// hold_until expired, a previous twin list). Frame Rate 30 also skips the
+// matrix maps. Tags rt64_jfg_tag_matrix / bone_buffer stay on every frame.
 
 #include <algorithm>
 #include <atomic>
@@ -32,11 +42,41 @@
 
 #include "nx_log.hpp"
 
+int jfgnx_gliden64_map_int(const char *name);
+
 // Overlay (nx_menu): lifetime totals. wait/drop are updated here; hold is
 // incremented from GLideN64Context when a front-buffer present is skipped.
 std::atomic<uint32_t> jfgnx_interp_waits{0};
 std::atomic<uint32_t> jfgnx_interp_dropped{0};
 std::atomic<uint32_t> jfgnx_interp_holds{0};
+// gfx-thread diagnostics (logs only): last begin_second_pass over-budget flag,
+// lifetime over count, interpCopy blits.
+std::atomic<uint32_t> jfgnx_interp_last_over{0};
+std::atomic<uint32_t> jfgnx_interp_overs{0};
+std::atomic<uint32_t> jfgnx_interp_copy_blits{0};
+// FrameBuffer.cpp (gliden64.patch): aux FBO init / destructor. Steady state
+// should stay ~0 once FullSync/SETCIMG stop destroy+recreate under ctDisable.
+std::atomic<uint32_t> jfgnx_aux_creates{0};
+std::atomic<uint32_t> jfgnx_aux_destroys{0};
+
+void jfgnx_log_effective_gliden64_config() {
+	static bool logged = false;
+	if (logged) {
+		return;
+	}
+	logged = true;
+	// Live plugin config.* after Config_LoadConfig / validate — not the seed line.
+	// EnableClipping is the SetDefault key; LoadConfig reads enableClipping.
+	nx_log("config efectiva=enableClipping=%u EnableClipping=%d copyAuxToRDRAM=%u copyToRDRAM=%u "
+		   "bgMode=%u enableDitheringQuantization=%u rdramImageDitheringMode=%u nativeResFactor=%u "
+		   "threadedVideo=%u fbInfoDisabled=%u",
+		   config.generalEmulation.enableClipping, jfgnx_gliden64_map_int("EnableClipping"),
+		   config.frameBufferEmulation.copyAuxToRDRAM, config.frameBufferEmulation.copyToRDRAM,
+		   config.graphics2D.bgMode, config.generalEmulation.enableDitheringQuantization,
+		   config.generalEmulation.rdramImageDitheringMode,
+		   config.frameBufferEmulation.nativeResFactor, config.video.threadedVideo,
+		   config.frameBufferEmulation.fbInfoDisabled);
+}
 
 // GraphicsDrawer.cpp (gliden64.patch): skip the CPU triangle walk that only
 // measures buffer height once the main FB is already full.
@@ -130,6 +170,15 @@ u32 sanitizeId(u32 id) {
 	return id;
 }
 
+void count_interp_copy(FrameBuffer *buffer, u32 slot, bool save) {
+	buffer->interpCopy(slot, save);
+	jfgnx_interp_copy_blits.fetch_add(1, std::memory_order_relaxed);
+}
+
+void interp_swap_color(FrameBuffer *buffer, u32 slot) {
+	buffer->interpSwapColor(slot);
+}
+
 struct LoadedMatrix {
 	u32 address = 0;
 	u8 index = 0;
@@ -181,6 +230,12 @@ size_t substitute_rank = 0;
 u32 saved_address = 0;
 FrameBuffer *saved_buffer = nullptr;
 
+// Known-ahead subset of jfgnx_interp_begin_second_pass (wanted / hold_until /
+// empty twins / MSAA). Camera cut and the 15 ms budget are only known after
+// pass 1, so those frames still pay save_state/CRC/FNV and then drop pass 2.
+bool collect_maps = false;
+bool pass2_work = false;
+
 struct InBetween {
 	FrameBuffer *buffer;
 	bool wait_for_other_buffer;
@@ -200,6 +255,19 @@ bool have_camera_interp = false;
 
 u64 id_key(u32 id, u32 index) {
 	return (static_cast<u64>(id) << 32) | index;
+}
+
+bool hold_active() {
+	return static_cast<s32>(hold_until - frames_begun) > 0;
+}
+
+void drop_interp_maps() {
+	matrices_current.clear();
+	matrices_previous.clear();
+	previous_by_id.clear();
+	vertices_current.clear();
+	first_pass_decisions.clear();
+	id_counts.clear();
 }
 
 void copy_mtx(f32 dst[4][4], const f32 src[4][4]) {
@@ -466,6 +534,11 @@ void rt64_jfg_tag_bone_buffer(uint32_t address, uint32_t id) {
 
 void RT64EX_OnDmaOffsets(u32 mtxoffset, u32 vtxoffset) {
 	(void)vtxoffset;
+	if (!collect_maps && !substituting) {
+		current_bone_id = 0;
+		current_bone_buffer = 0;
+		return;
+	}
 	u32 offsetInBuffer = 0;
 	const u32 id = (mtxoffset != 0) ? lookupBoneBuffer(mtxoffset, offsetInBuffer) : 0;
 	current_bone_id = id;
@@ -489,13 +562,16 @@ void RT64EX_OnCommand(u32 w0, u32 w1) {
 		RSP.halt = true;
 		return;
 	}
+	if (!pass2_work && !substituting)
+		return;
 	command_hash = (command_hash ^ ((static_cast<u64>(w0) << 32) | w1)) * kFnvPrime;
 	command_count++;
 }
 
 bool RT64EX_OnDecision(bool taken) {
 	if (!substituting) {
-		first_pass_decisions.push_back(taken);
+		if (pass2_work)
+			first_pass_decisions.push_back(taken);
 		return taken;
 	}
 	const size_t rank = decision_rank++;
@@ -506,6 +582,8 @@ bool RT64EX_OnDecision(bool taken) {
 }
 
 void RT64EX_OnVertices(u32 address, u32 size) {
+	if (!substituting && !pass2_work)
+		return;
 	u64 hash = 0;
 	if (isRDRAMRangeValid(address, size))
 		hash = CRC_Calculate(0xFFFFFFFF, RDRAM + address, size);
@@ -528,6 +606,8 @@ void RT64EX_OnDmaMatrix(u32 address, u8 index, u8 multiply, f32 mtx[4][4]) {
 	}
 
 	if (!substituting) {
+		if (!collect_maps)
+			return;
 		LoadedMatrix loaded;
 		loaded.address = address;
 		loaded.index = index;
@@ -598,16 +678,27 @@ extern "C" u32 jfgnx_take_dl_command_count() {
 	return n;
 }
 
-extern "C" void jfgnx_interp_frame_begin() {
+extern "C" void jfgnx_interp_frame_begin(bool wanted) {
+	frames_begun++;
+	command_hash = kFnvOffset;
+	command_count = 0;
+	g_dlCommandCount = 0;
+	current_bone_id = 0;
+	current_bone_buffer = 0;
+
+	if (!wanted) {
+		collect_maps = false;
+		pass2_work = false;
+		drop_interp_maps();
+		return;
+	}
+
+	collect_maps = true;
 	if (!matrices_current.empty())
 		std::swap(matrices_previous, matrices_current);
 	matrices_current.clear();
 	vertices_current.clear();
 	first_pass_decisions.clear();
-	command_hash = kFnvOffset;
-	command_count = 0;
-	g_dlCommandCount = 0;
-	frames_begun++;
 	previous_by_id.clear();
 	for (size_t i = 0; i < matrices_previous.size(); i++) {
 		const LoadedMatrix &m = matrices_previous[i];
@@ -615,8 +706,10 @@ extern "C" void jfgnx_interp_frame_begin() {
 			previous_by_id.emplace(id_key(m.id, m.id_index), i);
 	}
 	id_counts.clear();
-	current_bone_id = 0;
-	current_bone_buffer = 0;
+	// Same known-ahead refusals as begin_second_pass. jumped / over stay
+	// after pass 1.
+	pass2_work = !hold_active() && !matrices_previous.empty() &&
+				 config.video.multisampling == 0;
 }
 
 extern "C" void jfgnx_interp_pass2_done(u32 us) {
@@ -641,19 +734,30 @@ extern "C" bool jfgnx_interp_begin_second_pass(u32 first_pass_us, bool wanted) {
 	const u32 predicted_pass2_us =
 		measured ? std::max(pass2_last_us, pass2_average_us) : first_pass_us;
 	const bool over = !jumped && first_pass_us + predicted_pass2_us > 2 * kPass2MaxUs;
+	jfgnx_interp_last_over.store(over ? 1u : 0u, std::memory_order_relaxed);
 	if (over) {
+		jfgnx_interp_overs.fetch_add(1, std::memory_order_relaxed);
 		if (last_over != 0 && frames_begun - last_over <= kHysteresisWindow)
 			hold_until = frames_begun + kHysteresisFrames;
 		last_over = frames_begun;
 	}
 	if (!wanted || jumped || over)
 		return false;
-	if (static_cast<s32>(hold_until - frames_begun) > 0)
+	if (hold_active())
 		return false;
 	if (matrices_previous.empty() || buffer == nullptr || config.video.multisampling != 0)
 		return false;
+	if (!pass2_work) {
+		static bool logged_skip = false;
+		if (!logged_skip) {
+			logged_skip = true;
+			nx_log("RT64EX skip pass 2: save_state/CRC omitted");
+		}
+		return false;
+	}
 
-	buffer->interpCopy(0, true);
+	// Real image stays on the FBO for claim_screen_update; slot 0 is the twin.
+	count_interp_copy(buffer, 0, true);
 	saved_buffer = buffer;
 	saved_address = buffer->m_startAddress;
 	substituting = true;
@@ -675,8 +779,9 @@ extern "C" bool jfgnx_interp_begin_second_pass(u32 first_pass_us, bool wanted) {
 extern "C" void jfgnx_interp_end_second_pass() {
 	substituting = false;
 	if (FrameBuffer *buffer = saved_frame()) {
-		buffer->interpCopy(1, true);
-		buffer->interpCopy(0, false);
+		// FBO has the in-between; slot 0 has the real image from begin.
+		// Swap attachments: FBO shows real again (hold / wait-for-other-buffer).
+		interp_swap_color(buffer, 0);
 		const bool vertices_differ =
 			vertices_diverged_frame || vertex_rank != vertices_current.size();
 		const bool commands_differ =
@@ -720,18 +825,20 @@ extern "C" bool jfgnx_interp_present_in_between(u32 origin) {
 	in_between.erase(pending);
 	if (!same_buffer)
 		return false;
-	shown->interpCopy(1, false);
+	interp_swap_color(shown, 0);
 	in_between_shown = shown;
 	return true;
 }
 
 extern "C" void jfgnx_interp_present_done() {
 	if (in_between_shown != nullptr)
-		in_between_shown->interpCopy(0, false);
+		interp_swap_color(in_between_shown, 0);
 	in_between_shown = nullptr;
 }
 
 extern "C" void jfgnx_rt64ex_save_state() {
+	if (!pass2_work)
+		return;
 	first_pass_gsp = gSP;
 	first_pass_gdp = gDP;
 	std::memcpy(first_pass_tmem, TMEM, sizeof(first_pass_tmem));
@@ -740,17 +847,42 @@ extern "C" void jfgnx_rt64ex_save_state() {
 extern "C" void jfgnx_rt64ex_restore_state() {
 	const auto color_image = gDP.colorImage;
 	const u32 depth_image = gDP.depthImageAddress;
-	const u32 gdp_changed = gDP.changed;
-	const u32 gsp_changed = gSP.changed;
+	// Leftover bits after pass 1 (e.g. COLORBUFFER). Kitchen-sink OR of every
+	// CHANGED_* forced blend / viewport / unread fog bits on the first draw of
+	// pass 2 even when the DL had not dirtied them. ProcessDList already sets
+	// MATRIX|LIGHT|LOOKAT|GEOMETRYMODE. CombinerInfo::update and
+	// updateParameters always run. TMEM/TILE/TEXTURE only if pass 1 wrote them
+	// (continuation DLs can draw with leftover tiles before a load).
+	u32 gsp_bits = gSP.changed;
+	u32 gdp_bits = gDP.changed;
+	if (std::memcmp(&gSP.viewport, &first_pass_gsp.viewport, sizeof(gSP.viewport)) != 0)
+		gsp_bits |= CHANGED_VIEWPORT;
+	if (gSP.texture.on != first_pass_gsp.texture.on ||
+		gSP.texture.tile != first_pass_gsp.texture.tile ||
+		gSP.texture.level != first_pass_gsp.texture.level ||
+		gSP.texture.scales != first_pass_gsp.texture.scales ||
+		gSP.texture.scalet != first_pass_gsp.texture.scalet ||
+		gSP.textureTile[0] != first_pass_gsp.textureTile[0] ||
+		gSP.textureTile[1] != first_pass_gsp.textureTile[1])
+		gsp_bits |= CHANGED_TEXTURE;
+	const gDPScissor &now_scissor = gDP.scissor;
+	const gDPScissor &saved_scissor = first_pass_gdp.scissor;
+	if (now_scissor.mode != saved_scissor.mode || now_scissor.ulx != saved_scissor.ulx ||
+		now_scissor.uly != saved_scissor.uly || now_scissor.lrx != saved_scissor.lrx ||
+		now_scissor.lry != saved_scissor.lry || now_scissor.xh != saved_scissor.xh ||
+		now_scissor.yh != saved_scissor.yh || now_scissor.xl != saved_scissor.xl ||
+		now_scissor.yl != saved_scissor.yl)
+		gdp_bits |= CHANGED_SCISSOR | CHANGED_REJECT_BOX;
+	if (gDP.otherMode._u64 != first_pass_gdp.otherMode._u64)
+		gdp_bits |= CHANGED_RENDERMODE | CHANGED_CYCLETYPE;
+	if (std::memcmp(TMEM, first_pass_tmem, sizeof(first_pass_tmem)) != 0 ||
+		std::memcmp(gDP.tiles, first_pass_gdp.tiles, sizeof(gDP.tiles)) != 0)
+		gdp_bits |= CHANGED_TMEM | CHANGED_TILE;
 	gSP = first_pass_gsp;
 	gDP = first_pass_gdp;
 	gDP.colorImage = color_image;
 	gDP.depthImageAddress = depth_image;
 	std::memcpy(TMEM, first_pass_tmem, sizeof(first_pass_tmem));
-	gSP.changed = gsp_changed | CHANGED_VIEWPORT | CHANGED_MATRIX | CHANGED_TEXTURE |
-				  CHANGED_GEOMETRYMODE | CHANGED_FOGPOSITION | CHANGED_LIGHT | CHANGED_LOOKAT |
-				  CHANGED_TEXTURESCALE;
-	gDP.changed = gdp_changed | CHANGED_RENDERMODE | CHANGED_CYCLETYPE | CHANGED_SCISSOR |
-				  CHANGED_REJECT_BOX | CHANGED_TMEM | CHANGED_TILE | CHANGED_COMBINE |
-				  CHANGED_ALPHACOMPARE | CHANGED_FOGCOLOR | CHANGED_BLENDCOLOR;
+	gSP.changed = gsp_bits;
+	gDP.changed = gdp_bits;
 }

@@ -16,6 +16,13 @@ extern SDL_Window *jfgnx_window;
 // ConfigSetDefault* leaves them alone. Call before PluginStartup.
 void jfgnx_seed_gliden64_config();
 
+// In-memory Video-GLideN64 key (0 if absent). LoadConfig reads enableClipping,
+// not EnableClipping.
+int jfgnx_gliden64_map_int(const char *name);
+
+// Once after RomOpen / Config_LoadConfig: log live config.* (not the seed line).
+void jfgnx_log_effective_gliden64_config();
+
 // gfx thread: AR=1 vs AR=3 from jfg_widescreen_active(); call before ProcessDList.
 void jfgnx_sync_gliden64_aspect();
 

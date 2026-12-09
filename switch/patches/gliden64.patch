@@ -14,7 +14,13 @@
 #   DisplayWindow: reapplyAspect() recreates the drawer after AspectRatio
 #          changes; isAdjustScreen() also requires jfgnx_gliden_adjust_screen()
 #          (jfg_widescreen_active) so a title frame with AR=3 skips the 4:3 hack
-#   FrameBuffer: interpCopy + 2 extra FBOs per color buffer (real + in-between)
+#   FrameBuffer: interpCopy saves the real color before pass 2; interpSwapColor
+#          ping-pongs slot 0 (no 4 extra blits); 2 extra FBO slots kept in the
+#          struct (slot 1 unused). FullSync/SETCIMG skip copyAux+removeAux when
+#          ctDisable+fbInfoDisabled (keep 1× shadow FBOs); aux create/destroy
+#          counters
+#   ColorBufferToRDRAM: early-return ctDisable before _prepareCopy
+#   gDP.cpp: FullSync does not destroy aux when the RDRAM copy is a no-op
 #   gSP.cpp: RT64EX_OnDmaMatrix after RSP_LoadMatrix / before copy-or-multiply;
 #            OnVertices on gSPDMAVertex (10×n); OnDecision on cull/branch;
 #            OnDmaOffsets on gSPSetDMAOffsets (current bone buffer)
@@ -26,6 +32,25 @@
 #   gDP scissor, F3DEX2 unmask, RT64EX_Init on F3DEX/F3DEX2, texcache CI-BG
 #   promotion, hits/misses accessors, WidenMainColorTexture / WidePresent.
 #
+diff --git a/src/BufferCopy/ColorBufferToRDRAM.cpp b/src/BufferCopy/ColorBufferToRDRAM.cpp
+index 66c8f62e..30473751 100644
+--- a/src/BufferCopy/ColorBufferToRDRAM.cpp
++++ b/src/BufferCopy/ColorBufferToRDRAM.cpp
+@@ -235,12 +235,12 @@ void ColorBufferToRDRAM::_copy(u32 _startAddress, u32 _endAddress, bool _sync)
+ 
+ void ColorBufferToRDRAM::copyToRDRAM(u32 _address, bool _sync)
+ {
++	if (config.frameBufferEmulation.copyToRDRAM == Config::CopyToRDRAM::ctDisable && config.frameBufferEmulation.fbInfoDisabled != 0)
++		return;
+ 	if (!isMemoryWritable(RDRAM + _address, gDP.colorImage.width << gDP.colorImage.size >> 1))
+ 		return;
+ 	if (!_prepareCopy(_address))
+ 		return;
+-	if (config.frameBufferEmulation.copyToRDRAM == Config::CopyToRDRAM::ctDisable && config.frameBufferEmulation.fbInfoDisabled != 0)
+-		return;
+ 
+ 	const u32 numBytes = (m_pCurFrameBuffer->m_width*m_pCurFrameBuffer->m_height) << m_pCurFrameBuffer->m_size >> 1;
+ 	_copy(m_pCurFrameBuffer->m_startAddress, m_pCurFrameBuffer->m_startAddress + numBytes, _sync);
 diff --git a/src/Combiner.cpp b/src/Combiner.cpp
 index c7858372..0e13c338 100644
 --- a/src/Combiner.cpp
@@ -115,10 +140,36 @@ index a1cf83d4..9b70fd67 100644
  
  	GraphicsDrawer & getDrawer() { return m_drawer; }
 diff --git a/src/FrameBuffer.cpp b/src/FrameBuffer.cpp
-index 9d6ba513..6eca318f 100644
+index 9d6ba513..e62f360e 100644
 --- a/src/FrameBuffer.cpp
 +++ b/src/FrameBuffer.cpp
-@@ -39,6 +39,8 @@ FrameBuffer::FrameBuffer()
+@@ -1,6 +1,9 @@
+ #include <assert.h>
+ #include <math.h>
+ #include <algorithm>
++#include <atomic>
++#include <utility>
++#include <cstdint>
+ #include <vector>
+ #include "FrameBuffer.h"
+ #include "DepthBuffer.h"
+@@ -31,6 +34,15 @@
+ using namespace std;
+ using namespace graphics;
+ 
++extern std::atomic<uint32_t> jfgnx_aux_creates;
++extern std::atomic<uint32_t> jfgnx_aux_destroys;
++
++static bool copyToRdramIsNoOp()
++{
++	return config.frameBufferEmulation.copyToRDRAM == Config::ctDisable &&
++		config.frameBufferEmulation.fbInfoDisabled != 0;
++}
++
+ FrameBuffer::FrameBuffer()
+ 	: m_copyFBO(ObjectHandle::defaultFramebuffer)
+ 	, m_ColorBufferFBO(0)
+@@ -39,6 +51,8 @@ FrameBuffer::FrameBuffer()
  	m_pTexture = textureCache().addFrameBufferTexture(config.video.multisampling != 0 ?
  		textureTarget::TEXTURE_2D_MULTISAMPLE : textureTarget::TEXTURE_2D);
  	m_FBO = gfxContext.createFramebuffer();
@@ -127,7 +178,17 @@ index 9d6ba513..6eca318f 100644
  
  	if (config.frameBufferEmulation.copyDepthToMainDepthBuffer != 0)
  		m_depthFBO = gfxContext.createFramebuffer();
-@@ -52,6 +54,11 @@ FrameBuffer::~FrameBuffer()
+@@ -46,12 +60,21 @@ FrameBuffer::FrameBuffer()
+ 
+ FrameBuffer::~FrameBuffer()
+ {
++	// m_scale is 0 until init(); skip ctor-only leftovers.
++	if (m_scale != 0.0f && isAuxiliary())
++		jfgnx_aux_destroys.fetch_add(1, std::memory_order_relaxed);
++
+ 	gfxContext.deleteFramebuffer(m_FBO);
+ 	gfxContext.deleteFramebuffer(m_depthFBO);
+ 	gfxContext.deleteFramebuffer(m_resolveFBO);
  	gfxContext.deleteFramebuffer(m_SubFBO);
  	if (m_copyFBO != ObjectHandle::defaultFramebuffer)
  		gfxContext.deleteFramebuffer(m_copyFBO);
@@ -139,7 +200,16 @@ index 9d6ba513..6eca318f 100644
  
  	textureCache().removeFrameBufferTexture(m_pTexture);
  	textureCache().removeFrameBufferTexture(m_pDepthTexture);
-@@ -436,6 +443,37 @@ void FrameBuffer::_initCopyTexture()
+@@ -162,6 +185,8 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
+ 	} else {
+ 		m_scale = std::max(dwnd().getScaleX(), 1.0f);
+ 	}
++	if (isAuxiliary())
++		jfgnx_aux_creates.fetch_add(1, std::memory_order_relaxed);
+ 	m_cfb = _cfb;
+ 	m_cleared = false;
+ 	m_fingerprint = false;
+@@ -436,6 +461,62 @@ void FrameBuffer::_initCopyTexture()
  		m_pFrameBufferCopyTexture->frameBufferTexture = CachedTexture::fbMultiSample;
  }
  
@@ -174,20 +244,56 @@ index 9d6ba513..6eca318f 100644
 +	frameBufferList().setCurrentDrawBuffer();
 +}
 +
++void FrameBuffer::interpSwapColor(u32 _slot)
++{
++	if (m_pTexture == nullptr || _slot > 1 || m_pInterpTexture[_slot] == nullptr)
++		return;
++
++	std::swap(m_pTexture, m_pInterpTexture[_slot]);
++
++	// Reattach only. _setAndAttachTexture also init2DTexture, which would wipe pixels.
++	Context::FrameBufferRenderTarget bufTarget;
++	bufTarget.bufferTarget = bufferTarget::FRAMEBUFFER;
++	bufTarget.attachment = bufferAttachment::COLOR_ATTACHMENT0;
++	bufTarget.textureTarget = textureTarget::TEXTURE_2D;
++
++	bufTarget.bufferHandle = m_FBO;
++	bufTarget.textureHandle = m_pTexture->name;
++	gfxContext.addFrameBufferRenderTarget(bufTarget);
++
++	bufTarget.bufferHandle = m_interpFBO[_slot];
++	bufTarget.textureHandle = m_pInterpTexture[_slot]->name;
++	gfxContext.addFrameBufferRenderTarget(bufTarget);
++
++	gfxContext.bindFramebuffer(bufferTarget::READ_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
++	frameBufferList().setCurrentDrawBuffer();
++}
++
  CachedTexture * FrameBuffer::_copyFrameBufferTexture()
  {
  	if (m_copied)
+@@ -787,7 +868,7 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
+ 	if (m_pCurrent != nullptr &&
+ 		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
+ 		(config.generalEmulation.hacks & hack_Snap) == 0) {
+-		if (m_pCurrent->isAuxiliary()) {
++		if (m_pCurrent->isAuxiliary() && !copyToRdramIsNoOp()) {
+ 			FrameBuffer_CopyToRDRAM(m_pCurrent->m_startAddress, true);
+ 			removeBuffer(m_pCurrent->m_startAddress);
+ 		}
 diff --git a/src/FrameBuffer.h b/src/FrameBuffer.h
-index 6e06dae4..ce597d96 100644
+index 6e06dae4..cc986588 100644
 --- a/src/FrameBuffer.h
 +++ b/src/FrameBuffer.h
-@@ -90,6 +90,12 @@ struct FrameBuffer
+@@ -90,6 +90,14 @@ struct FrameBuffer
  	graphics::ObjectHandle m_copyFBO;
  	CachedTexture * m_pFrameBufferCopyTexture = nullptr;
  
-+	// Frame interpolation (switch/gliden64_rt64ex.cpp): copies the color buffer to (_save) or from
-+	// one of two saved slots, the real frame and the in-between one.
++	// Frame interpolation (switch/gliden64_rt64ex.cpp): slot 0 is the twin color
++	// texture. interpCopy blits the real image before pass 2 (claim may present
++	// it). interpSwapColor reattaches that texture instead of further blits.
 +	void interpCopy(u32 _slot, bool _save);
++	void interpSwapColor(u32 _slot);
 +	graphics::ObjectHandle m_interpFBO[2];
 +	CachedTexture * m_pInterpTexture[2] = {nullptr, nullptr};
 +
@@ -400,6 +506,24 @@ index b129458f..99cb7c1e 100644
  #endif
  	u64 m_hdTexCacheSize = 0u;
  };
+diff --git a/src/gDP.cpp b/src/gDP.cpp
+index a2805c45..3ee7f2cd 100644
+--- a/src/gDP.cpp
++++ b/src/gDP.cpp
+@@ -1074,7 +1074,12 @@ void gDPFullSync()
+ 		DPC_STATUS_START_VALID = 0x400,		// Bit 10: Start valid
+ 	};
+ 
+-	if (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
++	// copyAux+_prepareCopy is a no-op under ctDisable, then removeAux destroys
++	// 1× shadow FBOs that the next SETCIMG recreates. Keep them when the copy
++	// cannot reach RDRAM (ctDisable and FBInfo off).
++	if (config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
++		(config.frameBufferEmulation.copyToRDRAM != Config::ctDisable ||
++		 config.frameBufferEmulation.fbInfoDisabled == 0)) {
+ 		frameBufferList().copyAux();
+ 		frameBufferList().removeAux();
+ 	}
 diff --git a/src/gSP.cpp b/src/gSP.cpp
 index ab5ada9d..0e9ea794 100644
 --- a/src/gSP.cpp

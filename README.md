@@ -225,15 +225,16 @@ does). The game keeps running (audio included); only the pad is held.
 
 Master volume, rumble, Dual Stick and the other Controls rows, Frame Rate,
 menu theme / opacity / size, Show FPS, and Clock Profile apply at once.
-Aspect ratio and internal resolution apply on the next start (Restart in
-the menu, or HOME and relaunch).
+Aspect ratio, internal resolution, and **Graphics** apply on the next start
+(Restart in the menu, or HOME and relaunch).
 
 | Section | What you'll find there |
 |---|---|
-| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
+| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **1×** (320×240, native), **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
 | **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times and last-second hold / wait / drop) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
+| **Graphics** | GLideN64 seed, after Restart. Defaults are the Tegra set: Vertical Sync **On**; **8-bit Shadows** On (native 8-bit, less fill); **2D Backgrounds** One piece; **Dither** Off; **Software Clip** Off; **Legacy Blend** On; **Ignore BG Filter** On. |
 | **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3) and speeds; camera and aim. No mouse/keyboard. |
 | **Menu** | Orange or gray theme, opacity, size |
 
@@ -241,8 +242,8 @@ The table is the **Settings** tab. The **Controller bindings** tab remaps
 each N64 button to one or two Switch sources (printed labels) and has Reset
 to Default; it is not the Settings **Controls** section above. Bindings
 apply to gameplay only with Dual Layout Off or Dual Stick Off. An older
-`nx_options.txt` without these keys keeps Dual Stick **On** and Frame Rate
-**60**.
+`nx_options.txt` without these keys keeps Dual Stick **On**, Frame Rate
+**60**, and the Tegra Graphics defaults.
 
 The game still ticks at its original **30 fps**. **Frame Rate 60** (the
 default) interpolates an extra picture between ticks so motion looks like
