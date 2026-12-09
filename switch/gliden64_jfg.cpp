@@ -1,7 +1,7 @@
 // JFG wiring for statically linked GLideN64: 512 MiB segment resolve, combiner
 // shader flush (HOME never reaches RomClosed), a 1-Gfx no-op for gEX 0x64, the
 // adjust-screen gate for AspectRatio=3, and AR 1↔3 sync before ProcessDList.
-// No RT64EX interpolator, no F3DEX hooks.
+// Interpolation (tags, second pass, FBO hold) lives in gliden64_rt64ex.cpp.
 
 #include "Combiner.h"
 #include "Config.h"

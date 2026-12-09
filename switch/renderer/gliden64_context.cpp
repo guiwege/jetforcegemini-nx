@@ -6,6 +6,7 @@
 #include "jfg_rt64.h"
 #include "librecomp/addresses.hpp"
 #include "nx_log.hpp"
+#include "nx_settings.h"
 #include "recomp.h"
 #include "ultramodern/ultramodern.hpp"
 
@@ -16,6 +17,26 @@
 #include <cstring>
 
 #include <SDL.h>
+
+extern "C" uint32_t jfgnx_take_dl_command_count();
+extern "C" void jfgnx_interp_frame_begin();
+extern "C" void jfgnx_rt64ex_save_state();
+extern "C" void jfgnx_rt64ex_restore_state();
+extern "C" bool jfgnx_interp_begin_second_pass(uint32_t first_pass_us, bool wanted);
+extern "C" void jfgnx_interp_end_second_pass();
+extern "C" bool jfgnx_interp_present_in_between(uint32_t origin);
+extern "C" void jfgnx_interp_present_done();
+extern "C" bool jfgnx_front_buffer_redrawn(uint32_t origin);
+extern "C" void jfgnx_interp_pass2_done(uint32_t us);
+// Strong definition: n64modernruntime.patch (events.cpp, Switch).
+extern "C" bool jfgnx_claim_screen_update();
+
+// Last display list's pass times in microseconds (pass 2 is 0 when the in-between
+// was dropped). The FPS overlay reads these.
+std::atomic<uint32_t> jfgnx_pass1_us{0};
+std::atomic<uint32_t> jfgnx_pass2_us{0};
+// Lifetime hold count; wait/drop live in gliden64_rt64ex.cpp.
+extern std::atomic<uint32_t> jfgnx_interp_holds;
 
 #define M64P_PLUGIN_PROTOTYPES 1
 #include "m64p_common.h"
@@ -330,20 +351,53 @@ void GLideN64Context::send_dl(const OSTask *task) {
         }
     }
 
-    // One ProcessDList. No interpolation second pass, no RT64EX save/restore.
     jfgnx_sync_gliden64_aspect();
-    const auto t0 = std::chrono::steady_clock::now();
+    using Clock = std::chrono::steady_clock;
+    const auto pass1_start = Clock::now();
+    jfgnx_interp_frame_begin();
+    jfgnx_rt64ex_save_state();
     ProcessDList();
-    const uint32_t ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
-            .count());
+    const uint32_t pass1_us = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass1_start).count());
+    jfgnx_pass1_us.store(pass1_us, std::memory_order_relaxed);
+    jfgnx_pass2_us.store(0, std::memory_order_relaxed);
+
+    const uint32_t cmds = jfgnx_take_dl_command_count();
+    if (n == 1) {
+        nx_log("ProcessDList #1 cmds=%u pass1_us=%u", cmds, pass1_us);
+    }
 
     if (g_pare.load()) {
         valid_ = false;
-        nx_log("ProcessDList PARE after send_dl #%u (%u ms)", n, ms);
+        nx_log("ProcessDList PARE after send_dl #%u (%u ms)", n, pass1_us / 1000u);
         return;
     }
 
+    if (jfgnx_interp_begin_second_pass(pass1_us, nx::interpolating())) {
+        // One or more VIs may have queued a present during pass 1. Show the
+        // latest now; claim skips every queued update it covered so the
+        // in-between and the real frame are not swapped in the same vblank.
+        if (jfgnx_claim_screen_update()) {
+            update_screen();
+        }
+        const auto pass2_start = Clock::now();
+        jfgnx_rt64ex_restore_state();
+        sp_status_reg = 0x0203;
+        ProcessDList();
+        jfgnx_interp_end_second_pass();
+        const uint32_t pass2_us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass2_start).count());
+        jfgnx_pass2_us.store(pass2_us, std::memory_order_relaxed);
+        jfgnx_interp_pass2_done(pass2_us);
+
+        if (g_pare.load()) {
+            valid_ = false;
+            nx_log("ProcessDList PARE after send_dl #%u pass2 (%u ms)", n, pass2_us / 1000u);
+            return;
+        }
+    }
+
+    const uint32_t ms = pass1_us / 1000u;
     const int level = static_cast<int>(rdram_s16(rdram_, jfg::ADDR_currentLevel));
     const unsigned origin = vi_origin_reg();
     static int last_level = 0x7fff;
@@ -352,7 +406,8 @@ void GLideN64Context::send_dl(const OSTask *task) {
     // First 8, every 60th, each level change, or a DL slow enough to feed the
     // Rare watchdog (~183 ms / 11 retraces).
     if (should_log_count(n) || level_changed || ms >= 50) {
-        nx_log("send_dl #%u ProcessDList %u ms level=%d VI_ORIGIN=0x%08x", n, ms, level, origin);
+        nx_log("send_dl #%u ProcessDList %u ms p1=%u p2=%u level=%d VI_ORIGIN=0x%08x", n, ms,
+               pass1_us, jfgnx_pass2_us.load(std::memory_order_relaxed), level, origin);
     }
 }
 
@@ -391,7 +446,43 @@ void GLideN64Context::update_screen() {
                n, level, origin, width, status, hstart, vstart, xscale, yscale);
     }
 
+    const uint32_t dl = g_send_dl_count.load(std::memory_order_relaxed);
+    if (dl != presents_dl_index_) {
+        presents_dl_index_ = dl;
+        presents_this_dl_ = 0;
+    }
+
+    // JFG starts frame N+2 in the buffer still on screen and relies on the RDP
+    // freeze (not emulated) to hold it back, so re-presenting that buffer would
+    // show N+2 before N+1: back-and-forth jitter in motion. Keep the image on
+    // screen instead; the VI moves to the other buffer next. Bounded so a
+    // single-buffered scene still refreshes.
+    if (jfgnx_interp_present_in_between(origin)) {
+        UpdateScreen();
+        jfgnx_interp_present_done();
+        held_presents_ = 0;
+        presented_origin_ = origin;
+        presents_this_dl_++;
+        return;
+    }
+    if (origin == presented_origin_ && held_presents_ < MAX_HELD_PRESENTS &&
+        jfgnx_front_buffer_redrawn(origin)) {
+        held_presents_++;
+        jfgnx_interp_holds.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    // Goemon's overlay counts VidExt swaps. After this tick's real picture (and
+    // the in-between, if pass 2 kept it) leftover VIs would swap the same image
+    // and pin the counter at 60 even when the extra picture was dropped.
+    const uint32_t allowed =
+        (nx::interpolating() && jfgnx_pass2_us.load(std::memory_order_relaxed) != 0) ? 2u : 1u;
+    if (presents_this_dl_ >= allowed) {
+        return;
+    }
+    held_presents_ = 0;
+    presented_origin_ = origin;
     UpdateScreen();
+    presents_this_dl_++;
 }
 
 void GLideN64Context::shutdown() {
@@ -409,7 +500,7 @@ void GLideN64Context::shutdown() {
 }
 
 uint32_t GLideN64Context::get_display_framerate() const {
-    return 30;
+    return 60;
 }
 
 float GLideN64Context::get_resolution_scale() const {

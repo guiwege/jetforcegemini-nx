@@ -22,7 +22,7 @@ constexpr const char *SETTINGS_PATH = NX_SETTINGS_PATH;
 constexpr int COUNT = static_cast<int>(nx::Setting::Count);
 constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 
-// Order follows nx::Setting. No frame_rate, music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
+// Order follows nx::Setting. No music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
      "4:3 is the original framing, with black bars. 16:9 gameplay fills 1280x720 with extra world "
@@ -31,8 +31,15 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "resolution", "Resolution",
      "Internal resolution. 2x is lighter on the console, 3x fills the height of the 720p screen.", 0,
      {"2x (640x480)", "3x (960x720)"}, 0, 0, 0, true},
+    {"Display", "frame_rate", "Frame Rate",
+     "60 interpolates an extra picture between the original 30 game ticks. 30 is the original rate, "
+     "one picture per tick. Applies immediately. Heavy scenes drop the extra picture instead of hitching.",
+     1, {"30", "60"}},
     {"Overlays", "show_fps", "Show FPS",
-     "Presents per second (screen swaps), not game ticks, in the top left.", 0, OFF_ON},
+     "Presents per second (screen swaps), not game ticks, in the top left. At Frame Rate 60, also "
+     "shows pass 1 and pass 2 times (pass 2 at 0 means the extra picture was dropped) and last-second "
+     "hold / wait / drop counts for the interpolated present.",
+     0, OFF_ON},
     {"Audio", "master_volume", "Master Volume", "Volume of everything the game plays.", 100, {}, 0, 100, 5,
      false, "%"},
     {"Performance", "clock_profile", "Clock Profile",
@@ -91,6 +98,8 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      {"Small", "Medium", "Large"}},
 };
 static_assert(sizeof(SETTINGS) / sizeof(SETTINGS[0]) == static_cast<size_t>(COUNT));
+static_assert(static_cast<int>(nx::Setting::Resolution) + 1 == static_cast<int>(nx::Setting::FrameRate));
+static_assert(static_cast<int>(nx::Setting::FrameRate) + 1 == static_cast<int>(nx::Setting::ShowFps));
 static_assert(static_cast<int>(nx::Setting::Rumble) + 1 == static_cast<int>(nx::Setting::DualStick));
 static_assert(static_cast<int>(nx::Setting::AimSpeed) + 1 == static_cast<int>(nx::Setting::MenuTheme));
 

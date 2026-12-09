@@ -28,10 +28,12 @@ build. That is with **Clock Profile** 1 (Docked GPU, the default) or
 [sys-clk](https://github.com/retronx-team/sys-clk) if APM does not stick; see
 [Performance](#performance).
 
-The game ticks at its original **30 fps**. There is no 60 fps interpolation.
-**4:3** is the default picture. **16:9** after Restart shows extra world in
-gameplay (no stretch); title and menus stay 4:3 with black bars. Clock Profile
-**2 / 3** are a no-op. Details under [Known issues](#known-issues).
+The game still ticks at its original **30 fps**. **Frame Rate 60** (the default)
+adds an interpolated extra picture between ticks so motion looks like 60;
+**30** is one picture per tick. Heavy scenes drop the extra picture instead of
+hitching. **4:3** is the default picture. **16:9** after Restart shows extra
+world in gameplay (no stretch); title and menus stay 4:3 with black bars.
+Clock Profile **2 / 3** are a no-op. Details under [Known issues](#known-issues).
 
 ## What you need
 
@@ -221,15 +223,15 @@ Restart / Close sit on the top bar. Restart is enabled when the homebrew
 loader supports `envSetNextLoad` (title override from the Homebrew Menu
 does). The game keeps running (audio included); only the pad is held.
 
-Master volume, rumble, Dual Stick and the other Controls rows, menu theme /
-opacity / size, Show FPS, and Clock Profile apply at once. Aspect ratio and
-internal resolution apply on the next start (Restart in the menu, or HOME
-and relaunch).
+Master volume, rumble, Dual Stick and the other Controls rows, Frame Rate,
+menu theme / opacity / size, Show FPS, and Clock Profile apply at once.
+Aspect ratio and internal resolution apply on the next start (Restart in
+the menu, or HOME and relaunch).
 
 | Section | What you'll find there |
 |---|---|
-| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **2×** (640×480, default) or **3×** (960×720) |
-| **Overlays** | Show FPS (presents per second, not game ticks) |
+| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
+| **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times and last-second hold / wait / drop) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
 | **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3) and speeds; camera and aim. No mouse/keyboard. |
@@ -239,10 +241,16 @@ The table is the **Settings** tab. The **Controller bindings** tab remaps
 each N64 button to one or two Switch sources (printed labels) and has Reset
 to Default; it is not the Settings **Controls** section above. Bindings
 apply to gameplay only with Dual Layout Off or Dual Stick Off. An older
-`nx_options.txt` without these keys keeps Dual Stick **On**.
+`nx_options.txt` without these keys keeps Dual Stick **On** and Frame Rate
+**60**.
 
-The game ticks at its original **30 fps**. There is no interpolated extra
-picture.
+The game still ticks at its original **30 fps**. **Frame Rate 60** (the
+default) interpolates an extra picture between ticks so motion looks like
+60; **30** is the original rate, one picture per tick (the same as before
+this option existed). Heavy scenes drop the extra picture (overlay pass 2
+at 0) instead of hitching. The overlay FPS number is **presents** (screen
+swaps), not game ticks. Soft shadows and the CPU reticle can still step at
+30 in this build while the 3D scene interpolates.
 
 **4:3** keeps black bars on the 1280×720 screen. **16:9** after Restart
 fills that screen in **gameplay** with extra world at the sides (no stretch).
@@ -280,7 +288,11 @@ first. `ThreadedVideo` and copy-depth are already off. Camera motion under
 
 ## Known issues
 
-- **Frame rate:** original **30 fps** only. There is no 60 fps interpolation.
+- **Frame Rate 60:** an extra interpolated picture between 30 Hz ticks, not
+  a 60 Hz game tick (animations and timers stay at 30). Heavy scenes drop that
+  extra picture. Soft shadows and the CPU reticle can still update at 30.
+  Show FPS counts presents; at 60 it also shows `p1` / `p2` microseconds and
+  last-second hold / wait / drop.
 - **NX Options → Performance → Clock Profile 2 / 3:** stored, but they do not
   change clocks. Profile 1 may also be a no-op depending on firmware. Use
   sys-clk as above.

@@ -227,7 +227,7 @@ jfgnx_pick_source(JFGNX_WINDOW
   "${SWITCH_DIR}/platform/window.c"
 )
 # core_switch is VidExt 3.3 core + in-memory Config + strong dlsym.
-# Renderer: GLideN64Context (PluginStartup / one ProcessDList / UpdateScreen).
+# Renderer: GLideN64Context (PluginStartup / interpolated ProcessDList / UpdateScreen).
 jfgnx_pick_source(JFGNX_CORE_SWITCH
   "${SWITCH_DIR}/core_switch.cpp"
 )
@@ -415,11 +415,15 @@ list(APPEND GLIDEN64_SOURCES
 if(NOT EXISTS "${SWITCH_DIR}/gliden64_jfg.cpp")
   message(FATAL_ERROR "switch/gliden64_jfg.cpp is missing")
 endif()
+if(NOT EXISTS "${SWITCH_DIR}/gliden64_rt64ex.cpp")
+  message(FATAL_ERROR "switch/gliden64_rt64ex.cpp is missing")
+endif()
 set(GLIDEN64_JFG_SRC "${SWITCH_DIR}/gliden64_jfg.cpp")
 
 add_library(GLideN64 STATIC
   ${GLIDEN64_SOURCES}
   ${GLIDEN64_JFG_SRC}
+  "${SWITCH_DIR}/gliden64_rt64ex.cpp"
 )
 target_include_directories(GLideN64 PRIVATE
   "${SWITCH_DIR}/shim"

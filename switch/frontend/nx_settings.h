@@ -1,7 +1,9 @@
 // NX Options persisted to sdmc:/switch/jetforcegemini-nx/nx_options.txt.
-// Display values are snapshotted at startup; volume, rumble, and pad controls apply immediately.
+// Aspect ratio and resolution are snapshotted at startup; Frame Rate, volume,
+// rumble, and pad controls apply immediately.
 // Pad control defaults are the PC Modern profile without mouse_keyboard / mouse_*.
-// Keys missing from an older nx_options.txt keep those defaults (Dual Stick On).
+// Keys missing from an older nx_options.txt keep those defaults (Dual Stick On,
+// Frame Rate 60).
 #pragma once
 
 #include <initializer_list>
@@ -11,6 +13,7 @@ namespace nx {
 enum class Setting {
     AspectRatio,
     Resolution,
+    FrameRate,
     ShowFps,
     MasterVolume,
     ClockProfile,
@@ -72,6 +75,12 @@ inline int resolution_factor() {
 
 inline bool widescreen() {
     return at_startup(Setting::AspectRatio) == 0;
+}
+
+// Setting::FrameRate: 0 = 30 (original, one picture per tick), 1 = 60
+// (interpolated extra picture). Default 60. Does not write jfg::g.frame_rate.
+inline bool interpolating() {
+    return get(Setting::FrameRate) == 1;
 }
 
 } // namespace nx
