@@ -33,8 +33,8 @@ void load_config() {
     gfx.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
     gfx.hr_option = ultramodern::renderer::HUDRatioMode::Original;
     gfx.api_option = ultramodern::renderer::GraphicsApi::Auto;
-    // 16:9 = Expand + GLideN64 force 16:9 (AR=2). 4:3 = Original + force 4:3 (AR=1).
-    // Never seed AspectRatio 3 (adjust): jfg_fov / camSetFOV already exist.
+    // GLideN64 ignores ultramodern ar_option (seed is AR=1; 16:9 gameplay uses
+    // AR=3 at runtime). Expand stays so the graphics config matches PC.
     gfx.ar_option = nx::widescreen() ? ultramodern::renderer::AspectRatio::Expand
                                     : ultramodern::renderer::AspectRatio::Original;
     gfx.msaa_option = ultramodern::renderer::Antialiasing::None;

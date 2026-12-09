@@ -11,6 +11,9 @@
 #   F3D.cpp: unmasked gSPSegment (F3DJFG uses F3D_MoveWord)
 #   GBI.cpp: after F3DJFG_Init() install 1-Gfx no-op 0x64; JFGNX_OnMicrocode
 #            PARE-stops if CRC/type is not F3DJFG 0xbde9d1fb
+#   DisplayWindow: reapplyAspect() recreates the drawer after AspectRatio
+#          changes; isAdjustScreen() also requires jfgnx_gliden_adjust_screen()
+#          (jfg_widescreen_active) so a title frame with AR=3 skips the 4:3 hack
 #
 # Excluded (Goemon interpolation / 16:9 / RT64EX):
 #   FrameBuffer/DepthBuffer 4/3, GraphicsDrawer interp/AdjustRect,
@@ -49,6 +52,62 @@ index bc69b8e7..83d357e9 100644
  
  private:
  	CombinerInfo()
+diff --git a/src/DisplayWindow.cpp b/src/DisplayWindow.cpp
+index 59725f62..411578e1 100644
+--- a/src/DisplayWindow.cpp
++++ b/src/DisplayWindow.cpp
+@@ -8,6 +8,8 @@
+ #include "PluginAPI.h"
+ #include "FrameBuffer.h"
+ 
++bool jfgnx_gliden_adjust_screen();
++
+ bool DisplayWindow::start()
+ {
+ 	if (!_start())
+@@ -142,6 +144,19 @@ void DisplayWindow::updateScale()
+ 	m_scaleY = static_cast<f32>(m_height) / static_cast<f32>(VI.height);
+ }
+ 
++void DisplayWindow::reapplyAspect()
++{
++	m_drawer._destroyData();
++	_setBufferSize();
++	updateScale();
++	m_drawer._initData();
++}
++
++bool DisplayWindow::isAdjustScreen() const
++{
++	return m_bAdjustScreen && jfgnx_gliden_adjust_screen();
++}
++
+ void DisplayWindow::_setBufferSize()
+ {
+ 	m_bAdjustScreen = false;
+diff --git a/src/DisplayWindow.h b/src/DisplayWindow.h
+index a1cf83d4..9b70fd67 100644
+--- a/src/DisplayWindow.h
++++ b/src/DisplayWindow.h
+@@ -26,6 +26,8 @@ public:
+ 	u32 maxAnisotropy() const;
+ 
+ 	void updateScale();
++	// Recreate drawer after config.frameBufferEmulation.aspect changes (AR 1 vs 3).
++	void reapplyAspect();
+ 	f32 getScaleX() const { return m_scaleX; }
+ 	f32 getScaleY() const { return m_scaleY; }
+ 	f32 getAdjustScale() const { return m_adjustScale; }
+@@ -36,7 +38,8 @@ public:
+ 	u32 getScreenHeight() const { return m_screenHeight; }
+ 	u32 getHeightOffset() const { return m_heightOffset; }
+ 	bool isFullscreen() const { return m_bFullscreen; }
+-	bool isAdjustScreen() const { return m_bAdjustScreen; }
++	// Also requires jfgnx_gliden_adjust_screen() so a title frame skips the 4:3 hack.
++	bool isAdjustScreen() const;
+ 	bool isResizeWindow() const { return m_bResizeWindow; }
+ 
+ 	GraphicsDrawer & getDrawer() { return m_drawer; }
 diff --git a/src/GBI.cpp b/src/GBI.cpp
 index 04236122..ffcfd927 100644
 --- a/src/GBI.cpp

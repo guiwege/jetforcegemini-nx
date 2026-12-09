@@ -29,9 +29,9 @@ build. That is with **Clock Profile** 1 (Docked GPU, the default) or
 [Performance](#performance).
 
 The game ticks at its original **30 fps**. There is no 60 fps interpolation.
-**4:3** is the default picture. **16:9** fills the screen after Restart and may
-stretch; this port has no FOV patches. Clock Profile **2 / 3** are a no-op.
-Details under [Known issues](#known-issues).
+**4:3** is the default picture. **16:9** after Restart shows extra world in
+gameplay (no stretch); title and menus stay 4:3 with black bars. Clock Profile
+**2 / 3** are a no-op. Details under [Known issues](#known-issues).
 
 ## What you need
 
@@ -139,8 +139,8 @@ Shader cache, saves, and `nx_options.txt` are created as needed.
 - **Crash or black screen at the start**: make sure the Homebrew Menu was
   opened in title mode (hold **R** while starting a game), not from the Album.
 - **16:9 did not fill / still 4:3**: aspect ratio and resolution apply only
-  after **Restart** (or HOME and relaunch). 16:9 fills 1280×720; the picture
-  **may stretch** — see [Known issues](#known-issues).
+  after **Restart** (or HOME and relaunch). 16:9 gameplay fills 1280×720 with
+  extra world at the sides; title and menus stay 4:3 with black bars.
 - **Clocks did not rise**: Clock Profile 1 may be a no-op on that firmware;
   2 / 3 never apply clocks. Use sys-clk **1785 / 768 / 1600**
   ([Performance](#performance)).
@@ -228,7 +228,7 @@ and relaunch).
 
 | Section | What you'll find there |
 |---|---|
-| **Display** | **4:3** (default, original framing with black bars) or **16:9** (fills 1280×720 after Restart; may stretch); internal resolution **2×** (640×480, default) or **3×** (960×720) |
+| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **2×** (640×480, default) or **3×** (960×720) |
 | **Overlays** | Show FPS (presents per second, not game ticks) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
@@ -245,9 +245,9 @@ The game ticks at its original **30 fps**. There is no interpolated extra
 picture.
 
 **4:3** keeps black bars on the 1280×720 screen. **16:9** after Restart
-**fills** that screen (no pillarbox). This game has **no** patches that open
-FOV inside GLideN64; the extra world on PC is RT64 Expand. Force 16:9 without
-that fills the screen and **may stretch** the internal 4:3 picture.
+fills that screen in **gameplay** with extra world at the sides (no stretch).
+Title, logos, and the front-end stay **4:3** with black bars. HUD stays in
+the centre 4:3, not the corners.
 
 ## Performance
 
@@ -280,9 +280,6 @@ first. `ThreadedVideo` and copy-depth are already off. Camera motion under
 
 ## Known issues
 
-- **16:9:** fills the screen after Restart, but **may stretch** the 4:3
-  picture. This NRO has no FOV patches and does not use GLideN64
-  `AspectRatio=3`.
 - **Frame rate:** original **30 fps** only. There is no 60 fps interpolation.
 - **NX Options → Performance → Clock Profile 2 / 3:** stored, but they do not
   change clocks. Profile 1 may also be a no-op depending on firmware. Use

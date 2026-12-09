@@ -25,8 +25,8 @@ constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 // Order follows nx::Setting. No frame_rate, music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
-     "16:9 fills the 1280x720 screen. 4:3 is the original framing, with black bars. "
-     "This game has no FOV patches: 16:9 may stretch the internal 4:3 picture.",
+     "4:3 is the original framing, with black bars. 16:9 gameplay fills 1280x720 with extra world "
+     "at the sides (no stretch); title and menus stay 4:3; HUD stays in the centre.",
      1, {"16:9", "4:3"}, 0, 0, 0, true},
     {"Display", "resolution", "Resolution",
      "Internal resolution. 2x is lighter on the console, 3x fills the height of the 720p screen.", 0,
