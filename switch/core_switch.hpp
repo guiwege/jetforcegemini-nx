@@ -16,4 +16,7 @@ extern SDL_Window *jfgnx_window;
 // ConfigSetDefault* leaves them alone. Call before PluginStartup.
 void jfgnx_seed_gliden64_config();
 
+// gfx thread: AR=1 vs AR=3 from jfg_widescreen_active(); call before ProcessDList.
+void jfgnx_sync_gliden64_aspect();
+
 #endif

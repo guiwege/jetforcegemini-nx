@@ -1,8 +1,11 @@
 // JFG wiring for statically linked GLideN64: 512 MiB segment resolve, combiner
-// shader flush (HOME never reaches RomClosed), and a 1-Gfx no-op for gEX 0x64.
+// shader flush (HOME never reaches RomClosed), a 1-Gfx no-op for gEX 0x64, the
+// adjust-screen gate for AspectRatio=3, and AR 1↔3 sync before ProcessDList.
 // No RT64EX interpolator, no F3DEX hooks.
 
 #include "Combiner.h"
+#include "Config.h"
+#include "DisplayWindow.h"
 #include "GBI.h"
 #include "Log.h"
 #include "N64.h"
@@ -10,6 +13,9 @@
 #include "gSP.h"
 
 #include "nx_log.hpp"
+#include "nx_settings.h"
+
+extern "C" int jfg_widescreen_active(void);
 
 namespace {
 
@@ -33,6 +39,29 @@ void JFGNX_OnMicrocode(u32 type, u32 crc) {
     }
     // LOG_ERROR reaches the plugin debug callback, which PARE-stops the game.
     LOG(LOG_ERROR, "PARE: unexpected ucode type %u crc 0x%08x (want F3DJFG 0xbde9d1fb)", type, crc);
+}
+
+bool jfgnx_gliden_adjust_screen() {
+    // DisplayWindow::isAdjustScreen() is true only in gameplay (mainGameMode==0),
+    // so a title/front-end frame with AR already at 3 does not squash the oval.
+    return jfg_widescreen_active() != 0;
+}
+
+void jfgnx_sync_gliden64_aspect() {
+    // 4:3 stays at seeded AR=1. 16:9 uses AR=3 (adjust 4:3) only while
+    // jfg_widescreen_active(); title/front-end stay AR=1 so the oval is not
+    // stretched. reapplyAspect recreates the drawer — hitch once title↔game.
+    if (!nx::widescreen()) {
+        return;
+    }
+    const bool active = jfg_widescreen_active() != 0;
+    const u32 want = active ? Config::aAdjust43 : Config::a43;
+    if (config.frameBufferEmulation.aspect == want) {
+        return;
+    }
+    config.frameBufferEmulation.aspect = want;
+    dwnd().reapplyAspect();
+    nx_log("GLideN64 aspect AR=%u", want);
 }
 
 u32 RSP_SegmentToPhysicalEx(u32 segaddr) {

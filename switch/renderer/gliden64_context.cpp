@@ -186,7 +186,7 @@ GLideN64Context::GLideN64Context(uint8_t *rdram, ultramodern::renderer::WindowHa
     // create_window already seeded before PluginStartup (ConfigSetDefault is
     // only-if-absent). Seed again after: a version mismatch can
     // ConfigDeleteSection, and RomOpen's Config_LoadConfig must see the JFG
-    // copy-buffer / Expand's AspectRatio 2 / 4:3's 1 and nativeRes 2|3.
+    // copy-buffer / AspectRatio 1 and nativeRes 2|3.
     jfgnx_seed_gliden64_config();
 
     ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();
@@ -331,6 +331,7 @@ void GLideN64Context::send_dl(const OSTask *task) {
     }
 
     // One ProcessDList. No interpolation second pass, no RT64EX save/restore.
+    jfgnx_sync_gliden64_aspect();
     const auto t0 = std::chrono::steady_clock::now();
     ProcessDList();
     const uint32_t ms = static_cast<uint32_t>(

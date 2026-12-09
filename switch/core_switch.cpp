@@ -540,14 +540,15 @@ void jfgnx_seed_gliden64_config() {
 
     // 2× (640×480) or 3× (960×720). Applied at PluginStartup; changing them in
     // NX Options needs a Restart (UseNativeResolutionFactor is not hot).
-    // GLideN64: 1 = force 4:3, 2 = force 16:9. Do not seed 3 (adjust 4:3).
-    // jfg_fov / camSetFOV already exist; AR=3 would duplicate the field.
+    // GLideN64 AspectRatio: 1 = force 4:3, 2 = force 16:9 (stretch), 3 = adjust 4:3.
+    // Never seed 2. Boot is title, so seed 1 for both 4:3 and 16:9; AR=3 is
+    // applied at runtime when jfg_widescreen_active() (permanent AR=3 stretched
+    // the title oval). jfg_fov is the FOV slider, not this path.
     constexpr int kAspectForce43 = 1;
-    constexpr int kAspectForce169 = 2;
     const int native_res = nx::resolution_factor();
     const bool wide = nx::widescreen();
     set_param(gliden, "UseNativeResolutionFactor", int_param(native_res), false);
-    set_param(gliden, "AspectRatio", int_param(wide ? kAspectForce169 : kAspectForce43), false);
+    set_param(gliden, "AspectRatio", int_param(kAspectForce43), false);
     set_param(gliden, "ThreadedVideo", bool_param(false), false);
     set_param(gliden, "txHiresEnable", bool_param(false), false);
 
@@ -572,8 +573,8 @@ void jfgnx_seed_gliden64_config() {
     set_param(gliden, "EnableInaccurateTextureCoordinates", bool_param(true), false);
     set_param(gliden, "EnableFragmentDepthWrite", bool_param(false), false);
     nx_log("GLideN64 seed [JET FORCE GEMINI] CopyColorToRDRAM=%d CopyColorFromRDRAM=%d "
-           "CopyAuxToRDRAM=%d CopyDepthToRDRAM=%d ThreadedVideo=0 AR=%s nativeRes=%d "
-           "VerticalSync=1 LegacyBlend=1 HybridFilter=0 InaccurateTex=1",
+           "CopyAuxToRDRAM=%d CopyDepthToRDRAM=%d ThreadedVideo=0 AspectRatio=1 nxAR=%s "
+           "nativeRes=%d VerticalSync=1 LegacyBlend=1 HybridFilter=0 InaccurateTex=1",
            nx_ConfigGetParamInt(gliden, "EnableCopyColorToRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyColorFromRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyAuxiliaryToRDRAM"),

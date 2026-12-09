@@ -424,6 +424,7 @@ add_library(GLideN64 STATIC
 target_include_directories(GLideN64 PRIVATE
   "${SWITCH_DIR}/shim"
   "${SWITCH_DIR}/platform"
+  "${SWITCH_DIR}/frontend"
   "${GLIDEN64_DIR}"
   "${GLIDEN64_DIR}/inc"
   "${GLIDEN64_DIR}/osal"
