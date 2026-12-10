@@ -977,3 +977,227 @@ Na secção Graphics, **só Dither e Legacy Blend** invalidam o cache binário. 
 Mitigação: Dither **On**, Legacy Blend **On**, Restart. A primeira sessão ainda pode travar (cache já reescrito); um combate completo aquece o conjunto novo. Não ligar/desligar Dither ou Legacy Blend entre testes de FPS.
 
 Se as travadas persistirem **depois** de um combate completo com Dither On, não é esta chave.
+
+### Instrumentação pós-plano — `dlgap` e tempo de `UpdateScreen`
+
+Data: 2026-12-09. Escolha do utilizador: instrumentar antes de qualquer patch de performance. Diferencial só em [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp). **Não** muda comportamento nem toca em CMake, seed, menu, `nx_settings`, patches, `lib/GLideN64` ou [`jfg_frame_rate.cpp`](host/jfg/jfg_frame_rate.cpp). Não há overlay novo: a linha de heartbeat que já existe ganha quatro campos.
+
+#### O que foi alterado
+
+| Campo novo | Onde é medido | O que é |
+|---|---|---|
+| `dlgapavg` / `dlgapmax` | construtor/destrutor do RAII `SendDlBusy`, em `send_dl` | µs entre o **fim** de um `send_dl` e o **início** do seguinte. Inclui o tick do jogo entre DLs; exclui o próprio `send_dl`. Cobre também os early-returns. |
+| `scravg` / `scrmax` | `timed_update_screen()` nas duas chamadas de `UpdateScreen()` | µs dentro de `UpdateScreen`: blit de present, `SDL_GL_SwapWindow` e o eventual `saveShadersStorageIfChanged` do swap. Inclui o present in-between. |
+
+- `steady_us()` + `note_max()` no anonymous namespace; atómicos `g_last_dl_end_us`, `g_dl_gap_total/max/count`, `g_scr_total/max/count`.
+- No heartbeat 2 s os contadores são lidos e **resetados** com `exchange(0)`, como `hold/wait/drop/blits/auxc/auxd`. `p1`/`p2` continuam a ser só `ProcessDList`.
+- Linha final: `... auxc+=%u auxd+=%u dlgapavg=%u dlgapmax=%u scravg=%u scrmax=%u`. Todos os campos anteriores intactos.
+
+#### NRO / build
+
+`./scripts/build-nro.sh` (Docker `devkitA64`, Release, com LTO + fast-math dos Passos 7/10). Recompilou só `gliden64_context.o` + link LTO + `elf2nro`; aviso ODR `InitiateGFX` igual aos Passos 7–10, não patchado.
+
+NRO: `build/switch/switch/jetforcegemini-nx.nro` (15349957 bytes, 2026-12-09 19:14), staged em `sdmc-staging/switch/jetforcegemini-nx/`. No código, só `switch/renderer/gliden64_context.cpp` modificado (este markdown foi acrescentado); os submodules já estavam marcados `m` pelos patches.
+
+#### Hardware
+
+**Corrido duas vezes: 2026-12-09 20:36 (sem luta) e 20:46 (com luta).** Logs em `logs/nxlink-20261209-203647.log` e `logs/nxlink-20261209-204654.log`; ver as secções “Sessão instrumentada 20:36” e “Sessão instrumentada 20:46” abaixo.
+
+Sessão pedida para fechar o combate:
+
+- docked, Clock Profile 1, Show FPS on, Frame Rate 60, Resolution 2×, VSync On, 8-bit Shadows On, Dither On, Legacy Blend On, restantes defaults. Aquecer com um combate completo; a corrida medida é a segunda.
+- cenas: título; hub 27 parado; o mesmo hub a disparar; combate carregado de ~10 s.
+- registar overlay (presents, p1, p2, hold, wait, drop) e heartbeat (ticks/s, update_screen/s, p1, p2, cmds, over, blits, auxc, auxd, `dlgapavg`/`dlgapmax`, `scravg`/`scrmax`).
+- depois Restart com Resolution 1× e repetir só o combate, com Dither/Legacy iguais. A resolução não invalida o cache de shaders.
+
+#### Como ler (fechar a classe)
+
+| Observação | Classe | Próximo diff |
+|---|---|---|
+| `dlgapavg` ~45–50 ms com p1 ~1–5 ms e ticks ~20 | tick do jogo (recomp/AI/física), não GLideN64 | não mais flags do plugin; separar trabalho do tick e espera no sync |
+| `p1` ≥ ~33 ms com `dlgap` pequeno | pass 1 / GPU | Resolution 1× primeiro; depois contar passes/FBOs |
+| `scravg` ~16 ms | espera de vsync | VSync Off no menu (não baixa p1; pode subir presents com tearing) |
+| `scrmax` muito acima da média | hitch de swap / `saveShadersStorageIfChanged` / blit | olhar o pico, não `ProcessDList` |
+| `auxc`/`auxd` ~1 por DL também na luta | churn de FBO 8-bit | achar o outro create/destroy; patch do `saveBuffer`/`m_scale != scaleX` |
+
+`dlgap` não substitui `p1`: `p1` é `ProcessDList`, `dlgap` é o intervalo entre DLs. Sem heartbeat de luta no ficheiro, a classe continua aberta.
+
+#### Não aplicar
+
+Novo overlay/menu/`nx_settings`; mexer em CMake, seed, patches ou `lib/GLideN64`; True 60; `jfg_frame_rate.cpp`; trocar renderer; mexer em hold/claim/enqueue VI; corrigir o ODR `InitiateGFX`; batch de `fflush`. A instrumentação não altera imagem, hold, claim, enqueue nem o gate do pass 2.
+
+#### Para o passo seguinte
+
+- A primeira hipótese da lista (Resolution 1× no combate, sem código novo) só se aplica **depois de uma sessão com combate** e da tabela preenchida.
+- Se 1× não baixar `p1`, parar de perseguir resolução e seguir a linha da tabela que o log mostrar (tick do jogo vs pass 1 vs vsync vs aux).
+
+### Sessão instrumentada 2026-12-09 20:36 — título/load/hub, **sem luta**
+
+Fonte: [`logs/nxlink-20261209-203647.log`](logs/nxlink-20261209-203647.log) (1096 linhas, 45 heartbeats). NRO instrumentado de 15349957 bytes. Docked, 2×, Frame Rate 60 (`interpolating=1`). **Não houve cena de combate**: os únicos níveis no log são 0 (título), 349, 127 (load) e 27 (hub); a sessão terminou no hub.
+
+A seed efectiva **não** é a pedida para o combate:
+
+```
+config efectiva=enableClipping=0 EnableClipping=0 copyAuxToRDRAM=0 copyToRDRAM=0
+bgMode=0 enableDitheringQuantization=1 rdramImageDitheringMode=3 nativeResFactor=2
+threadedVideo=0 fbInfoDisabled=1
+```
+
+Ou seja: Dither **On** e Legacy Blend **On** (cache de shaders do lado seguro), mas **Shadows Off** (`CopyAuxToRDRAM=0`) e **VSync Off**. A sessão não testa o churn de aux do Passo 10 (precisa de Shadows On) nem o baseline com espera de vsync. Não usar esta corrida como A/B do combate.
+
+| Cena (20:36) | hb | ticks/s (send_dl) | p1 µs | p2 µs | dlgapavg µs | dlgapmax µs | scravg µs | scrmax µs | auxc/auxd |
+|---|---|---|---|---|---|---|---|---|---|
+| Título (0) | 8 | 23 (14–29) | 748 (167–1129) | 575 (101–732) | 39651 (31638–45756) | 64825 (51475–71623) | 723 (587–1840) | 2250 (809–16899) | 0/0 |
+| 349 | 1 | 21 | 1158 | 872 | 45500 | 133587 | 625 | 3962 | 0/0 |
+| Load 127, 2 hb antes do hitch | 2 | 21–22 | 2657–2685 | 0–2046 | ~41890 | 66460–93188 | 635–695 | 1312–8642 | 0/0 |
+| Load 127, hitch | 1 | 7 | **28693** | 0 | 40492 | 59891 | 742 | 1473 | 0/0 |
+| Hub 27, steady | 30 | 46 (39–60) | **373 (266–4175)** | **0** | 19054 (14339–23501) | 61393 (46557–81846) | 704 (655–1049) | 908 (782–3483) | 0/0 |
+
+Valores `min (p50) max` quando há mais de um heartbeat. Há dois picos de `cmds` no hub: na entrada, `send_dl #689` (cmds 3914, p1 4466 µs, fora da janela steady da tabela); já dentro dela, `send_dl #2517` (cmds 4284, p1 4175 µs). Ambos mantêm ticks 52/60 e não têm `over`. São o mais próximo de “hub a disparar” nesta sessão, não um combate carregado.
+
+Hitches de parse no log: 70766 µs (queue 4), 25779 µs (1), 37020 µs (2) e **3557120 µs (queue 214)**. O de 3.56 s cai no load 127; é o único `over=1`/`overs+=1` da sessão (p1 28693, ticks 7). Um evento de warm-up/load, não steady state de luta.
+
+#### O que estes números dizem
+
+- **Título:** `p1 + p2` ~1.3 ms, mas `dlgapavg` ~39.7 ms e ticks 23/s. O tempo está **fora de `ProcessDList`** (tick do jogo/runtime/pacing). É a assinatura da tabela “p1 ~1–5 ms e ticks ~20 → não é o plugin”, mas medida no título, não no combate.
+- **Hub 27:** p1 p50 373 µs, p2 0, ticks p50 46/s, `dlgapavg` p50 19 ms, `scravg` 0.7 ms. Confirma outra vez que o hub não é o problema e não reproduz ~20 presents/s.
+- **Aux:** `auxc/auxd=0` porque `copyAuxToRDRAM=0`. A hipótese 2 (churn de FBO 8-bit) **não foi testada** nesta corrida; o leftover do Passo 10 continua aberto.
+- **VSync:** `scravg` ~0.7 ms é sem espera de vsync (VSync Off). O custo de vsync com VSync On e o baseline pedido não foram medidos.
+- **Presents:** não estão no log. `update_screen/s` é chamadas VI, não o contador de presents do overlay. Não há valor de presents para reportar.
+
+#### O que falta para fechar a luta
+
+Sessão com os defaults de Graphics, **Shadows On** e **VSync On**, Dither On, Legacy Blend On, 2×, Frame Rate 60, aquecimento com um combate completo e depois:
+
+1. título;
+2. hub 27 parado;
+3. o mesmo hub a disparar;
+4. **combate carregado ~10 s** (o log tem de ter um heartbeat nessa cena);
+5. Restart com Resolution 1× e repetir só o combate.
+
+Ler no overlay presents, p1, p2, hold, wait, drop; no heartbeat, `dlgapavg/max` e `scravg/max`. Sem um heartbeat de luta, a classificação do combate continua **aberta** e não se aplica nenhum dos patches seguintes.
+
+### Sessão instrumentada 2026-12-09 20:46 — combate a 2× (Shadows On, VSync On)
+
+Fonte: [`logs/nxlink-20261209-204654.log`](logs/nxlink-20261209-204654.log) (1191 linhas, 52 heartbeats). Mesmo NRO instrumentado. Desta vez a seed é a pedida: `CopyAuxToRDRAM=1` (Shadows On), `VerticalSync=1`, `DitherQ=1` / `RdramDither=3` (Dither On), `LegacyBlend=1`, `nativeResFactor=2`. O log tem dois blocos de luta em level 27: aquecimento (hb 20–24) e o medido (hb 49–52), com o hub idle entre eles (hb 25–48).
+
+| Cena (20:46) | hb | send_dl/s | p1 µs | p2 µs | dlgapavg µs | scravg µs | cmds | blits/2s | auxc/auxd | over |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Título (0) | 8 | 25 (17–30) | 752 (171–3814) | 577 (97–731) | 34237 (29852–52643) | 688 (590–853) | 116–637 | 36–61 | 0/0 | 0 |
+| 349 | 6 | 29 (22–30) | 1400 (838–1739) | 1018 (658–1222) | 31155 (30338–42045) | 614 (594–660) | 541–1081 | 45–61 | 0/0 | 0 |
+| Load 127 (hitch) | 1 | 7 | **27871** | 0 | 37077 | 727 | 2021 | 40 | 0/0 | **1** |
+| Hub 27 idle | 24 | 43 (33–50) | 1263 (1153–6555) | 0 | 20234 (16977–26069) | 2327 (1034–3222) | 174 (picos 7898) | 0 (pico 35) | **43/43 (17–50)** | 0 |
+| Luta aquecimento | 5 | 30 (29–39) | 2000 (1847–2274) | 1592 (1498–1642) | 29356 (22686–29722) | 603 (598–1878) | 1607 | 60 (13–61) | 32→0 | 0 |
+| **Luta medida** | 4 | **26 (25–29)** | **2307 (1906–2354)** | **1589 (1432–1645)** | **33678 (29420–36227)** | 614 (599–825) | 1607 | 52 (41–60) | 6→0 | 0 |
+
+Valores `min (p50) max`. `send_dl/s` é o delta de `send_dl` no heartbeat; `jfg_debug_frame` é o tick do jogo.
+
+#### O que a luta mostra
+
+- `p1` p50 **2.307 ms** e `p2` p50 **1.589 ms**, `p2 != 0` nos quatro heartbeats, `over=0`, `hold/wait/drop=0`, `blits` ~1 por DL. O plugin está a devolver em ~3.9 ms por DL.
+- O tick do jogo está a **30/s**: `jfg_debug_frame` #2280 (hb 49) → #2460 (hb 52) = 180 ticks em 3 heartbeats (~6 s). No aquecimento, #960 (hb 20) → #1200 (hb 24) = 240 ticks em 4 heartbeats (~8 s). Também 30/s.
+- A 30 Hz, um tick são 33.3 ms. `dlgapavg` p50 33.7 ms = o próprio período do tick; `p1+p2` ~3.9 ms; os ~29 ms restantes estão **fora de `ProcessDList`** (trabalho do jogo/runtime entre DLs). Não é a classe `p1 >= 33 ms`, nem a classe “ticks ~20”: o combate está a 30 ticks/s.
+- **Aux:** no hub idle, `auxc/auxd` p50 **43/43 por 2 s** (~1 create+destroy por DL), com Shadows On — o leftover do Passo 9/10 continua confirmado. Na luta, 6/6 só na transição e **0/0** nos heartbeats seguintes: o churn de aux **não** é o custo desta luta. Não desligar `copyAux`.
+- **Load 127:** o parse de 3.588 s (`[DKR] Slow display-list parse: 3588527 us, queue 215`) dá p1 27.871 ms, `over=1`, ticks 7. É um hitch de warm-up/load, não a luta.
+- **VSync On:** `scravg` ~0.6 ms na luta; não aparece uma espera de ~16 ms dentro de `UpdateScreen`. O `update_screen/s` = 60 é chamadas VI, não swaps.
+
+#### Presents medidos: 20–30
+
+O FPS do overlay é contado em `jfgnx_menu_on_swap` (`count_frame`) e é swaps/s; **não** está no log. O heartbeat mede `scravg/scrmax`, mas não o número de `UpdateScreen()`/swaps. `update_screen/s` é VI (60/s), não presents.
+
+O utilizador reportou, para a luta medida, **20–30 FPS no overlay**. A 30 ticks/s, isso é ~**1 present por tick**: o in-between não está a ser apresentado de forma estável. Com `p1+p2` ~3.9 ms, `p2 != 0` nos quatro heartbeats e `over=0`, a perda **não** está em `ProcessDList` nem no tick do jogo; está no caminho present/swap.
+
+#### 1×
+
+Não foi corrido: `nativeResFactor=2` nesta sessão. Com `p1` ~2.3 ms, 1× não é o primeiro lever deste combate; só interessa se o overlay de presents estiver baixo por fill, o que este log não mostra.
+
+#### Para o passo seguinte
+
+1. **Teste barato, sem código: VSync Off no menu** (Restart; Dither/Legacy iguais, Shadows On), mesmo combate com aquecimento e luta de ~10 s. Se os presents subirem para ~50–60, o limite é vsync/present; se ficarem 20–30, o in-between está a ser perdido no scheduling.
+2. Se VSync Off não mudar nada: instrumentar **só log** no heartbeat existente o número de `UpdateScreen()`/swaps (`scr/s`), quantas vezes `jfgnx_interp_present_in_between` devolve verdadeiro e quantas vezes `presents_this_dl_ >= allowed` corta. Não mexer no hold de front-buffer, `jfgnx_claim_screen_update` nem no enqueue de `ScreenUpdate`.
+3. Não aplicar 1× nem patches de p1: o plugin devolve em ~3.9 ms por tick de 33.3 ms.
+4. O churn de aux do hub idle (~43/2 s) continua aberto como hipótese separada; não é o custo da luta medida.
+
+### Sessão instrumentada 2026-12-09 20:55 — VSync Off (luta)
+
+Fonte: [`logs/nxlink-20261209-205516.log`](logs/nxlink-20261209-205516.log) (963 linhas, 41 heartbeats). Seed: `VerticalSync=0`, `CopyAuxToRDRAM=1`, `nativeResFactor=2`, Dither On, Legacy On. Há **um bloco de luta sustentado** em level 27 (hb 14–20, ~14 s) com `p2 != 0`; depois hub idle (hb 21–41). A luta final (`send_dl #2820`, p1 1912, p2 1484) só tem uma DL e **nenhum heartbeat** — não conta como janela medida.
+
+| Cena (20:55, VSync Off) | hb | send_dl/s | p1 µs | p2 µs | dlgapavg µs | scravg µs | cmds | blits/2s | auxc/auxd |
+|---|---|---|---|---|---|---|---|---|---|
+| Luta (hb 14–20) | 7 | 29 (21–34) | 2049 (1877–2097) | 1556 (1500–1627) | 29597 (24115–40766) | 619 (602–2147) | 1607 | 60 (10–60) | 29/28 → 0/0 |
+| Hub idle (hb 21–41) | 21 | 43 (38–52) | 1301 (1011–5627) | 0 | 19683 (16436–24068) | 2555 (1126–3786) | 174 (picos 4654) | 0 | 43/43 (28–53) |
+
+Valores `min (p50) max`. O hb 14 é a transição (aux 29/28, blits 10); do 15 ao 20 os aux ficam 0/0.
+
+#### VSync Off vs VSync On na luta
+
+| | VSync On (20:46) | VSync Off (20:55) |
+|---|---|---|
+| p1 p50 | 2307 µs | 2049 µs |
+| p2 p50 | 1589 µs | 1556 µs |
+| dlgapavg p50 | 33678 µs | 29597 µs |
+| scravg p50 | 614 µs | 619 µs |
+| send_dl/s p50 | 26 | 29 |
+| blits/2 s | 52 | 60 |
+
+`scravg` é o mesmo (~0.6 ms) nas duas: **não há uma espera de ~16 ms de vsync dentro de `UpdateScreen`** em nenhuma delas. VSync Off baixa o `dlgapavg` ~4 ms e sobe ligeiramente o `send_dl/s`, mas p1/p2 e o custo do swap ficam iguais. Se o overlay continuou em 20–30 com VSync Off, o limite não é o wait de vsync; é o in-between a não ser apresentado.
+
+O overlay na luta com VSync Off oscilou **23–30**, com picos ~40 e quedas para ~20; o jogo pareceu mais smooth. Não subiu para 60: VSync Off melhorou a fluidez mas não o número de presents. O limite está no present/in-between, não no wait de vsync.
+
+### Instrumentação 2026-12-09 21:00 — presents: `scr/s`, in-between, cap, allowed
+
+Só [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp). **Log-only, sem mudança de comportamento**: sem CMake, seed, menu, patches, `lib/GLideN64`, interpolador. Build Release com LTO dos Passos 7/10; NRO 15349957 bytes, 2026-12-09 21:00, staged em `sdmc-staging/switch/jetforcegemini-nx/`; aviso ODR `InitiateGFX` igual.
+
+Campos novos no fim da linha `gfx heartbeat` que já existe:
+
+| Campo | O que conta |
+|---|---|
+| `scr/s` | chamadas a `UpdateScreen()` por segundo = swaps reais (o mesmo que o `count_frame` do overlay) |
+| `ib+=` | in-between apresentado (`jfgnx_interp_present_in_between` devolveu verdadeiro) |
+| `cap+=` | cortes por `presents_this_dl_ >= allowed` |
+| `a1+=` / `a2+=` | chamadas que chegaram ao gate com `allowed=1` / `allowed=2` |
+
+Como ler na luta (p1 ~2 ms, p2 estável, jogo a 30 ticks/s):
+
+- `scr/s` ~26 com `ib+=0` e `cap+=0`: o in-between **nunca** é apresentado; a imagem real sai uma vez por DL. O problema está em `jfgnx_interp_present_in_between` devolver falso, não no cap.
+- `scr/s` ~26 com `cap+=` alto e `a1+=` dominante: o gate vê `jfgnx_pass2_us==0` no VI e limita a 1 present; o cap está a cortar o segundo.
+- `a1` vs `a2` mostra com que frequência o VI vê o pass 2 não nulo.
+- `scr/s` ~50–60 com `ib+=` ~30/s: a interpolação está a apresentar; a discrepância seria noutro sítio.
+
+Hardware deste NRO: **corrido em 2026-12-09 21:08** ([`logs/nxlink-20261209-210830.log`](logs/nxlink-20261209-210830.log)), VSync Off, Shadows On, Dither/Legacy On, 2×. A luta está em hb 15–16 (`p2` 1440/1573 µs, `cmds` 1504/1616); a seguir vem hub idle. No hb 16, `a2+=72`, `cap+=1`, `scr/s=59`, `ib+=48`; no hb 15, `a1+=66`, `cap+=40`, `scr/s=40`, `ib+=23`. O cap é o limitador quando o VI vê `allowed=1`. No hub idle (`p2=0`), `scr/s` 22–31, `ib=0`, `cap` alto — esperado. Título/349 (hb 2–11) dão o controlo: `p2 != 0`, `scr/s` 57–59, `ib` 47–60, `cap` 1–5.
+
+### Fix 2026-12-09 21:12 — `jfgnx_pass2_us` estável para o cap de present
+
+Hipótese: `jfgnx_pass2_us` era posto a 0 no início de **todos** os `send_dl`; durante o pass 1 do DL seguinte, `update_screen` via `allowed=1` e cortava presents (`cap+=40` no hb 15), apesar de o último pass 2 ter corrido. Manter o valor do último pass 2 até o gate decidir deve manter `allowed=2` e subir `scr/s` para ~59 na luta.
+
+Ficheiro: só [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp). Removido o `jfgnx_pass2_us.store(0)` antes do pass 1; o valor passa a ser zerado **só** no `else` de `jfgnx_interp_begin_second_pass` (DL recusado). Não toca em hold de front-buffer, `jfgnx_claim_screen_update`, enqueue de `ScreenUpdate`, interpolador, CMake, seed, menu ou patches.
+
+NRO: 15349957 bytes, 2026-12-09 21:12, staged em `sdmc-staging/switch/jetforcegemini-nx/`; aviso ODR `InitiateGFX` igual.
+
+**Hardware corrido em 2026-12-09 21:47** ([`logs/nxlink-20261209-214755.log`](logs/nxlink-20261209-214755.log)): VSync Off, Shadows On, Dither/Legacy On, 2×. A luta é o bloco **level 127, hb 13–20** (`cmds` 1980, `p2` 2056–2424 µs); o level 27 depois é hub idle (`p2=0`). O hitch de load é o hb 21 (`p1` 28240 µs, `over=1`, `scr/s=17`).
+
+| Luta com `p2 != 0` | Antes (21:08, hb 15) | Depois (21:47, hb 13–20) |
+|---|---|---|
+| `scr/s` | 40 | **56–59 (p50 58)** |
+| `ib` / 2 s | 23 | 41–49 (p50 45) |
+| `cap` / 2 s | 40 | **1–6 (p50 2)** |
+| `a1` / 2 s | 66 | **0–7 (p50 0)** |
+| `a2` / 2 s | 32 | 63–80 (p50 74) |
+| `p1` µs | 1827 | 2591–3488 (p50 3371) |
+| `p2` µs | 1440 | 2056–2424 (p50 2241) |
+| `over` | 0 | 0 |
+| `hold`/`wait`/`drop` | 0/0/0 | 0–2 / 0 / 0 |
+
+A hipótese confirma-se: com o último pass 2 estável, o VI vê `allowed=2`; `a1` e `cap` descem, `ib` sobe e `scr/s` fica em 56–59. `p1+p2` ~5.6 ms, muito abaixo dos 33.3 ms do tick; não há `over`, `hold`, `wait` ou `drop` novos. **Fix aprovado; manter.**
+
+O hub idle (level 27, `p2=0`) continua em `scr/s` 20–38 com `cap` alto — é o caso sem pass 2, esperado. O churn de aux (~40–60/2 s) também continua no hub idle; não é a luta. O load hitch de 3.5 s (`over=1`) mantém-se pontual.
+
+Próximo: confirmar no overlay que a luta estabiliza em ~58–60; se sim, o combate deixa de ser o problema de presents. 1× não é necessário para esta luta (`p1` ~3.4 ms). O aux do hub idle fica como hipótese separada.
+
+
+
+
+
+
+
+
