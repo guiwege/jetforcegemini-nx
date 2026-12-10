@@ -697,6 +697,10 @@ extern "C" void jfgnx_interp_frame_begin(bool wanted) {
 		collect_maps = false;
 		pass2_work = false;
 		drop_interp_maps();
+		// A Frame Rate switch at runtime must not leave an older in-between
+		// eligible for the next VI (it would bypass the 30 fps per-tick cap).
+		in_between.clear();
+		in_between_shown = nullptr;
 		return;
 	}
 

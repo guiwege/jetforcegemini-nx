@@ -73,8 +73,19 @@ void sound_replaced_stop(uint32_t) {}
 
 } // namespace jfg
 
+namespace {
+// One per main-loop tick (entry of func_80044FAC). Frame Rate 30 uses it to
+// present one picture per game tick instead of one per display list.
+std::atomic<uint32_t> g_jfgnx_main_ticks{0};
+} // namespace
+
+extern "C" uint32_t jfgnx_main_tick_count() {
+    return g_jfgnx_main_ticks.load(std::memory_order_relaxed);
+}
+
 extern "C" void jfg_debug_frame(uint8_t* rdram, recomp_context* ctx) {
     jfg::g_rdram = rdram;
+    g_jfgnx_main_ticks.fetch_add(1, std::memory_order_relaxed);
     {
         uint32_t n = 0;
         static std::atomic<uint32_t> hits{0};

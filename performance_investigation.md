@@ -1403,3 +1403,45 @@ Próximos testes (por custo):
 - **Zero código:** Show FPS **off**, mesma cena. Se os picos de `scrmax` desaparecerem, o OSD é o culpado; se ficarem, é o swap/VI.
 - **Instrumentação:** log de tick lento (`work` vs `sync` em `jfg_frame_sync`, só quando > 50 ms), split `jfgnx_menu_on_swap`/`SDL_GL_SwapWindow` e core mask no boot. Isto separa tick de jogo, espera de VI e OSD/swap sem novo renderer.
 - **Threads:** só depois do core mask; testar mover `SP Task`/`VI`/`Timer` (ou o jogo) de core com A/B.
+
+### 2026-12-09 23:49 — Frame Rate 30 podia passar de 30: gate por tick do jogo
+
+#### O número maior é real, não alarme do overlay
+
+O overlay conta **swaps** (`count_frame` em `jfgnx_menu_on_swap`), não ticks do jogo. A 30 fps (`interpolating=0`), o cap existente é `allowed = 1` **por display list**; o JFG submete ~2 DLs por tick de 30 Hz, então os dois podem apresentar.
+
+Na sessão de 23:09 (FR30, 3×), bloco hub 27/236 steady (`cmds=174`, `p2=0`, n=83 heartbeats de 2 s):
+
+| `scr/s` | mediana | máximo | janelas >30 |
+|---|---|---|---|
+| presents/s | 28 | **37** | **27 / 83** (~1/3) |
+
+Não é ruído de janela de 1 s: em janelas de 2 s o valor médio já passa de 30. O port apresentava ~1,2 imagens por tick.
+
+#### O que foi alterado
+
+| Sítio | Alteração |
+|---|---|
+| [`switch/shim/jfg_host_stubs.cpp`](switch/shim/jfg_host_stubs.cpp) | contador `g_jfgnx_main_ticks` incrementado no entry de `jfg_debug_frame` (1× por tick MAIN) + `jfgnx_main_tick_count()` |
+| [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp) | a `!nx::interpolating()`, só apresenta se o tick MAIN mudou; guarda de 50 ms deixa passar um VI atrasado para não congelar; contador `tcap+=` no heartbeat |
+| [`switch/renderer/gliden64_context.hpp`](switch/renderer/gliden64_context.hpp) | `last_present_tick_` / `last_present_us_` |
+| [`switch/gliden64_rt64ex.cpp`](switch/gliden64_rt64ex.cpp) | `!wanted` limpa `in_between` (um frame rate mudado em runtime não pode reapresentar um in-between antigo) |
+| [`switch/frontend/nx_menu.cpp`](switch/frontend/nx_menu.cpp) | overlay nunca mostra >30 quando `!interpolating()` (limite de display; o gate real é o de cima) |
+
+O gate é inactivo a 60 fps. A 30, `tcap+=` conta as apresentações cortadas por tick.
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 349 957 bytes**, 2026-12-09 23:49, sha256 `fb3cd5d5…e4a3`), staged. Aviso ODR `InitiateGFX` igual.
+
+#### Hardware (pendente)
+
+Teste: Frame Rate **30** + Restart, 3×, VSync off, hub 27 e luta. Esperado:
+
+- `interpolating=0`, `tcap+=` > 0, `scr/s` ≤ 30 (idealmente ~30, sem 15);
+- overlay ≤ 30;
+- sem regressão para 15 fps: se `scr/s` cair para ~15, o tick MAIN está a ser consumido antes do present do frame e o gate tem de mudar para tempo/VI;
+- o guarda de 50 ms pode deixar passar um present extra depois de um hitch; o overlay está limitado a 30 na mesma;
+- durante skip de cutscene/fast-forward o tick MAIN pode correr mais de 30×/s; o gate por tick não limita esse caso. Se o skip ficar limitado, acrescentar `jfg_skipping()` ao gate.
+
+Se o teste mostrar 30 estável, fechar como “FR30 cap por tick”; se mostrar 15 ou judder, reverter só o bloco do gate em `update_screen`.

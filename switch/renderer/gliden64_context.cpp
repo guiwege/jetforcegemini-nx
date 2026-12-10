@@ -20,6 +20,7 @@
 
 extern "C" uint32_t jfgnx_take_dl_command_count();
 extern "C" uint32_t jfgnx_gliden64_combiner_count();
+extern "C" uint32_t jfgnx_main_tick_count();
 extern "C" void jfgnx_interp_frame_begin(bool wanted);
 extern "C" void jfgnx_rt64ex_save_state();
 extern "C" void jfgnx_rt64ex_restore_state();
@@ -113,6 +114,9 @@ std::atomic<uint32_t> g_ib_presents{0};
 std::atomic<uint32_t> g_cap_skips{0};
 std::atomic<uint32_t> g_allowed1{0};
 std::atomic<uint32_t> g_allowed2{0};
+// Frame Rate 30 tick gate: pictures skipped because this main-loop tick already
+// presented one. Separate from g_cap_skips (per-display-list cap).
+std::atomic<uint32_t> g_tick_skips{0};
 
 // Includes the present blit, SDL_GL_SwapWindow and the swap-time
 // saveShadersStorageIfChanged.
@@ -563,6 +567,7 @@ void GLideN64Context::update_screen() {
             const uint32_t p2max = g_p2_max_us.exchange(0, std::memory_order_relaxed);
             const uint32_t imax = g_interp_max_us.exchange(0, std::memory_order_relaxed);
             const uint32_t cmdsmax = g_cmds_max.exchange(0, std::memory_order_relaxed);
+            const uint32_t tcap = g_tick_skips.exchange(0, std::memory_order_relaxed);
             const uint32_t combiners = jfgnx_gliden64_combiner_count();
             const uint32_t newc =
                 (last_combiners == 0 || combiners < last_combiners) ? 0 : combiners - last_combiners;
@@ -571,7 +576,7 @@ void GLideN64Context::update_screen() {
                    "p1=%u p2=%u cmds=%u over=%u hold+=%u wait+=%u drop+=%u overs+=%u blits+=%u "
                    "auxc+=%u auxd+=%u dlgapavg=%u dlgapmax=%u scravg=%u scrmax=%u "
                    "scr/s=%u ib+=%u cap+=%u a1+=%u a2+=%u p1max=%u p2max=%u imax=%u "
-                   "cmdsmax=%u newc+=%u",
+                   "cmdsmax=%u newc+=%u tcap+=%u",
                    dl, ticks_s, n, screens_s,
                    nx::interpolating() ? 1 : 0, jfgnx_pass1_us.load(std::memory_order_relaxed),
                    jfgnx_pass2_us.load(std::memory_order_relaxed),
@@ -579,7 +584,7 @@ void GLideN64Context::update_screen() {
                    jfgnx_interp_last_over.load(std::memory_order_relaxed), holds - last_holds,
                    waits - last_waits, drops - last_drops, overs - last_overs, blits - last_blits,
                    auxc - last_auxc, auxd - last_auxd, gap_avg, gap_max, scr_avg, scr_max,
-                   scr_s, ib, cap, a1, a2, p1max, p2max, imax, cmdsmax, newc);
+                   scr_s, ib, cap, a1, a2, p1max, p2max, imax, cmdsmax, newc, tcap);
             last = now;
             last_dl = dl;
             last_us = n;
@@ -645,6 +650,20 @@ void GLideN64Context::update_screen() {
     if (presents_this_dl_ >= allowed) {
         g_cap_skips.fetch_add(1, std::memory_order_relaxed);
         return;
+    }
+    // Frame Rate 30: one picture per main-loop tick. JFG submits two DLs per
+    // tick, and the per-DL cap above let both present (~35-37/s). If a late VI
+    // has not presented for >50 ms, let it through instead of freezing.
+    if (!nx::interpolating()) {
+        const uint32_t tick = jfgnx_main_tick_count();
+        const uint64_t now = steady_us();
+        const bool stalled = last_present_us_ != 0 && (now - last_present_us_) > 50000;
+        if (last_present_tick_ != 0xFFFFFFFFu && tick == last_present_tick_ && !stalled) {
+            g_tick_skips.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        last_present_tick_ = tick;
+        last_present_us_ = now;
     }
     held_presents_ = 0;
     presented_origin_ = origin;

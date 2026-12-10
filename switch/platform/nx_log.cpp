@@ -71,7 +71,7 @@ bool redirect_stdio(const char *path) {
     return true;
 }
 
-void open_sd_log(bool nxlink_ok) {
+[[maybe_unused]] void open_sd_log(bool nxlink_ok) {
     ensure_app_dir();
     rotate_logs();
 
@@ -112,7 +112,8 @@ extern "C" void userAppInit(void) {
             g_nxlink_sock = -1;
         }
     }
-    open_sd_log(nxlink_ok);
+    // SD log (jetforcegemini.log) disabled — nxlink stdout still works.
+    // open_sd_log(nxlink_ok);
 }
 
 extern "C" void userAppExit(void) {
@@ -128,7 +129,7 @@ extern "C" void userAppExit(void) {
 }
 
 extern "C" void nx_log_ensure_file(void) {
-    open_sd_log(g_nxlink_sock >= 0);
+    // open_sd_log(g_nxlink_sock >= 0);
 }
 
 extern "C" int nx_log_nxlink_connected(void) {
