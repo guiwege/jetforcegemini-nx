@@ -1201,3 +1201,205 @@ Próximo: confirmar no overlay que a luta estabiliza em ~58–60; se sim, o comb
 
 
 
+
+### 2026-12-09 22:30 — aux FBO: escala 1× vs `nativeResFactor`; reapply de aspecto sem recriar o drawer
+
+Data: 2026-12-09. Ficheiros: [`switch/patches/gliden64.patch`](switch/patches/gliden64.patch) e o working tree de `lib/GLideN64` (`src/FrameBuffer.cpp`, `src/DisplayWindow.cpp`). **Não** tocados: `switch/CMakeLists.txt`, seed, interpolador, menu/`nx_settings`, `lib/N64ModernRuntime`, `jfg_frame_rate.cpp`. `copyAuxToRDRAM=1` mantém-se.
+
+Esta secção fecha duas causas que os heartbeats já mostravam mas não explicavam: o churn de aux do Passo 9/10 (~1 create+destroy por `send_dl` no hub idle) e o hitch de 3.5 s no `[DKR] Slow display-list parse` quando `GLideN64 aspect AR=3` entra.
+
+#### (a) Churn de aux — `saveBuffer` comparava a escala errada
+
+`FrameBuffer::init` ([`lib/GLideN64/src/FrameBuffer.cpp`](lib/GLideN64/src/FrameBuffer.cpp) ~181) faz:
+
+```
+if (isAuxiliary() && copyAuxToRDRAM != 0) m_scale = 1.0f;
+else if (nativeResFactor != 0 && enable != 0) m_scale = nativeResFactor;
+```
+
+Mas `FrameBufferList::saveBuffer` calculava `scaleX = nativeResFactor` (2) e, no mesmo endereço/width/size, comparava `m_pCurrent->m_scale != scaleX` (~953). Com Shadows On, o aux fica a **1.0** e a comparação dava sempre verdadeira: `removeBuffer` + `init` no SETCIMG seguinte. É exactamente `auxc+=`/`auxd+=` ≈ `send_dl/s` no hub (Passo 10 e sessões de 20:46/20:55/21:47). O skip do Passo 9 nunca chegava a steady state porque o aux era destruído antes de ser reutilizado.
+
+Correcção: a escala esperada passa a ser calculada a partir do alvo do SETCIMG, com a mesma regra do `init`:
+
+```
+targetIsAuxiliary = _width != VI.width || _size < G_IM_SIZ_16b
+scaleX = (targetIsAuxiliary && copyAuxToRDRAM != 0) ? 1.0f : factor/janela
+```
+
+Aux 8-bit com `copyAuxToRDRAM=1` reutiliza o mesmo FBO/textura; só muda de buffer quando width/size/formato/endereço mudam de facto. Não se desliga `EnableCopyAuxiliaryToRDRAM` e o gate do FullSync do Passo 9 fica igual.
+
+#### (b) `reapplyAspect` destruía o drawer inteiro no título→jogo
+
+`jfgnx_sync_gliden64_aspect` chama `dwnd().reapplyAspect()` quando `AspectRatio` muda (AR=1 no título, AR=3 em gameplay). A implementação anterior fazia `_destroyData(); _setBufferSize(); updateScale(); _initData();`. `_destroyData` passa por `FrameBuffer_Destroy`, `DepthBuffer_Destroy`, `textureCache().destroy()` e `Combiner_Destroy()` — destrói **todos** os FBOs, texturas e programas de combiner compilados. `_initData` volta a criá-los vazios. É o que cai no mesmo instante que `GLideN64 aspect AR=3`: o `[DKR] Slow display-list parse: 3588527 us` de 3.5 s do Passo 1/10 e a recompilação de shaders no primeiro combate depois do load.
+
+Só o `OverscanBuffer` guarda tamanhos derivados da janela (`m_hOffset`, `m_vOffset`, `m_scale`, `m_drawingWidth`, `m_bufferWidth`, `m_bufferHeight`). Tudo o resto (`getAdjustScale`, `isAdjustScreen`, viewport, uniforms `uAdjustScale`) é lido de `dwnd()`/`gSP` a cada draw. `reapplyAspect` passa a:
+
+```
+_setBufferSize();
+updateScale();
+frameBufferList().init();   // actualiza o overscan e o current; não mata FBOs/texturas/combiners
+```
+
+`OverscanBuffer::init` ganhou um `destroy()` quando `m_enabled` já era verdadeiro, para não vazar o FBO caso `EnableOverscan=1` (não exposto no menu; default 0).
+
+#### Build
+
+`./scripts/build-nro.sh game` (Release, LTO do Passo 7 + fast-math do Passo 10). Só `FrameBuffer.o`/`DisplayWindow.o` e o link LTO mudaram. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 345 861 bytes**, 2026-12-09 22:30; rebuild idêntico às 22:33, sha256 `cc30f163…2e9c`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. `git apply --reverse --check` do patch **OK**. Aviso ODR `InitiateGFX` igual aos Passos 7–10; não patchado. Working tree de `lib/GLideN64` **não** commitar.
+
+#### Hardware
+
+**Não corrido** nesta alteração. Não inventar overlay. Baseline a comparar: Passo 10/21:47 para a luta e o hub, e a sessão de 20:36/20:46 para o hitch de load.
+
+| Cena | Antes (logs) | Esperado com este NRO |
+|---|---|---|
+| Hub 27 idle, Shadows On | `auxc+=`/`auxd+=` 40–61 / 2 s (≈1 por `send_dl`) | **~0** depois do primeiro CI; `p1` sem o custo de criar/destruir FBO+textura por DL (medir, não assumir valor) |
+| Luta (p2 ≠ 0) | `scr/s` 56–59, `p1` 2.6–3.5 ms, `p2` 2.1–2.4 ms | igual: o fix não mexe no gate, no `interpCopy` nem no present |
+| Título → gameplay (AR=3) | `[DKR] Slow display-list parse` 3.5 s, `over=1`, `p1` 28 ms; FBOs/texturas/combiners perdidos | log `GLideN64 aspect AR=3` mantém-se, sem o destroy/init; sem a recompilação de combiners toda; o parse de 3.5 s deve desaparecer (o `p1` do DL de load continua a ser o parse real) |
+| Widescreen | oval do título 4:3, gameplay AR=3 | igual; conferir geometria/HUD depois do switch de AR |
+
+Verificação visual obrigatória: sombras suaves 8-bit no hub (o aux passa finalmente a ser **reutilizado** em vez de recriado; se a cena não reescrever o aux inteiro podem aparecer fantasmas — nesse caso o passo seguinte é limpar/invalidar o conteúdo no reuse, não voltar ao churn), e o oval/HUD no título e após entrar no jogo.
+
+#### Não aplicar
+
+Desligar `EnableCopyAuxiliaryToRDRAM` ou o seed de sombras. Reverter o gate do FullSync do Passo 9. Saltar o blit de present 2×. Mexer no `jfgnx_pass2_us`, `hold`, `claim` ou enqueue VI. Recriar o drawer "por segurança" no AR (é o custo que esta secção remove). `FrameBufferList::destroy()` no reapply (limparia `m_list`). Instrumentação nova sem hardware.
+
+#### Para um run futuro
+
+1. Mesmo NRO, docked, FR60, 2×, Shadows On, VSync On, Dither/Legacy iguais aos da luta de 21:47.
+2. Hub 27 parado ≥10 s: `auxc+=`/`auxd+=` devem ficar ~0 após o primeiro CI; anotar `p1` p50/max.
+3. Título → 349 → load 127 → hub: confirmar que o `[DKR] Slow display-list parse` de ~3.5 s não volta e que `GLideN64 aspect AR=3` continua a sair uma vez.
+4. Luta de ~10 s: `scr/s` deve manter 56–60; se não mantiver, o problema não é este patch.
+5. Se `auxc/auxd` ainda ~1 por DL: registar endereço/width/size do SETCIMG e ver se é `removeIntersections` ou alternância 8↔16 bits, antes de outro patch.
+
+Com (a) e (b) verdes, o churn de aux do hub idle e o hitch de AR do load deixam de ser hipóteses abertas. A luta já está no máximo de presents que a interpolação 30→60 permite; o que sobra nela é o tick do jogo (30/s, `dlgap` ≈ 33–40 ms), não o GLideN64.
+
+### 2026-12-09 22:55 — 3× sem perda de FPS; picos `p1max`/`p2max`/`imax`/`cmdsmax`/`newc` no heartbeat
+
+#### 3× vs 2× (reportado pelo utilizador, sem log)
+
+O utilizador passou a Resolution 3× (960×720) e não notou diferença de FPS face a 2× (640×480). Isto é coerente com os logs e **fecha a classificação de fill rate que faltava**:
+
+- o jogo continua a 30 ticks/s; a interpolação apresenta no máximo 60/s;
+- na luta, `p1` 2.6–3.5 ms e `p2` 2.1–2.4 ms num orçamento de 33.3 ms por tick (16.7 ms por VI);
+- 3× são 2.25× os píxeis de 2× (691k vs 307k), mas o blit de present continua a ter como destino 1280×720 e a GPU tem folga;
+- o problema original de 20–30 presents/s era o cap do pass 2, não fill.
+
+Conclusão prática: **1× não teria ajudado** a luta, e 3× é qualidade de imagem praticamente grátis nas cenas medidas. Só voltar a 2×/1× se uma cena mais pesada (explosões/partículas/chuva) mostrar queda de FPS — aí a GPU passa a ser o limite. Sem esse teste, não voltar a mexer na resolução por causa de FPS.
+
+#### Instrumentação log-only
+
+Ficheiro: [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp). Sem mudança de comportamento, seed ou CMake; o patch GLideN64 só ganhou o getter de diagnóstico em `Combiner.h`. O heartbeat existente ganha cinco campos no fim:
+
+| Campo | O que é |
+|---|---|
+| `p1max=` | maior `p1` (frame_begin + save_state + ProcessDList pass 1) na janela de 2 s. Antes `p1` era só o **último** DL, e um hitch de 20–50 ms entre heartbeats ficava invisível. |
+| `p2max=` | maior `p2` (pass 2) na janela. `0` se nenhum DL interpolou. |
+| `imax=` | maior tempo dentro de `jfgnx_interp_frame_begin` (rebuild de `previous_by_id`/`id_counts`). Se `imax` ficar pequeno enquanto `p1max` salta, os `std::map` não são a causa (Passo 12 continua fechado). |
+| `cmdsmax=` | maior contagem de comandos Gfx de um DL na janela. Distingue hitch de DL grande (`cmdsmax` alto) de compile/upload (`cmdsmax` normal). |
+| `newc+=` | programas de combiner compilados na janela (delta de `CombinerInfo::getCombinerCount()`). Só diagnóstico; o getter vive no hunk de `Combiner.h` do patch. |
+
+NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 349 957 bytes**, 2026-12-09 22:57, sha256 `c76882da…5959`), staged. Build incremental, LTO dos Passos 7/10; aviso ODR `InitiateGFX` igual.
+
+#### Como ler os stutters no próximo log
+
+| Observação no heartbeat | Classe | Próximo passo |
+|---|---|---|
+| `p1max` ≫ `p1` (ex. 20–50 ms) e `cmdsmax` também alto | hitch dentro do `send_dl` por DL grande (parse/load) | ver `over`/level; se for load, é o parse real |
+| `p1max` alto, `cmdsmax` normal, `newc+=` > 0 | compilação síncrona de combiner novo (Mesa/Nouveau sem parallel shader compile) | aquecer a cena / cache de shaders; medir se coincide com efeitos novos |
+| `p1max` alto, `cmdsmax` normal, `newc+=` 0 | upload de textura/driver ou trabalho CPU fora dos maps | se repetir, instrumentar texturas |
+| `p1max` alto, `imax` baixo | não é o rebuild de mapas; ver as duas linhas acima | — |
+| `p1max` baixo e `dlgapmax` alto | tick do jogo/runtime entre DLs | não é GLideN64; olhar recomp/AI/scheduler |
+| `scrmax` alto e `p1max` baixo | swap/`saveShadersStorageIfChanged`/blit | ver se coincide com save de shaders (~10 s) e `newc+=` |
+| `auxc`/`auxd` ≠ 0 no hub idle | ainda há churn de FBO | endereço/width/size do SETCIMG (ver secção anterior) |
+| `over=`/`overs+=` ou `hold`/`wait`/`drop` | gate do interpolador | já coberto pelos Passos 8/11 |
+
+Pedido para o próximo run: mesma cena de luta (com aquecimento) e hub idle, com os campos novos; anotar também onde o stutter foi visto (andar, disparar, explosão, transição de nível).
+
+### Sessão 2026-12-09 23:09 (nxlink) — 3× a Frame Rate **30**; validação de aux/aspect e stutters
+
+Fonte: [`logs/nxlink-20261209-230934.log`](logs/nxlink-20261209-230934.log) (177 KB, 106 heartbeats). NRO de 15 349 957 bytes (22:57). `config efectiva`: `nativeResFactor=3`, `copyAuxToRDRAM=1`, `copyToRDRAM=0`, Dither On, `fbInfoDisabled=1`, **VSync off**. Níveis: 0 → 349 → 0 → 127 → 27 → 236.
+
+**A sessão correu a Frame Rate 30, não 60:** `interpolating=0` em todos os 106 heartbeats, `p2=0`, `ib+=0`, `blits+=0`. O port não interpola a 30 por desenho; `scr/s` 20–37 é o esperado (um present por DL). Isto não invalida o teste de resolução (a 30 a GPU está ainda menos carregada), mas **não é uma medição do caminho 60 fps**. Se a ideia era testar 3× a 60, o Frame Rate ficou em 30 — possivelmente ao mexer nas linhas vizinhas do menu NX Options. Para o próximo run: Frame Rate 60 + Restart.
+
+#### O que esta sessão valida
+
+| Fix | Evidência |
+|---|---|
+| Aux reutilizado (escala 1×) | Em 106 heartbeats, `auxc+=1` só duas vezes (transições para 27 e 236) e `auxd+=0`. No hub/level 236 steady: **0/0**. Antes era ~1 create+destroy por `send_dl`. |
+| `reapplyAspect` sem destruir o drawer | `GLideN64 aspect AR=3` aparece uma vez; os `[DKR] Slow display-list parse` são 30–65 ms, **nenhum** de 3,5 s. O hitch do AR desapareceu. |
+| `newc`/shader cache | `newc+=0` em toda a sessão: nenhum combiner novo compilado, mesmo atravessando 5 níveis. Stutter desta sessão **não** é compilação de shader. |
+| `imax` (maps) | 1–5 µs em FR30 (early-out do Passo 8). Não serve para decidir o Passo 12 a 60; a 30 confirma só que o early-out é barato. |
+
+#### Stutters observados
+
+- `dlgapmax` 40–145 ms em quase todas as janelas, com `p1max` tipicamente 3–13 ms. O tick do jogo/runtime passa dos 33 ms com frequência; é a maior fonte de hitch desta sessão.
+- `p1max` 20–46 ms só nas entradas de nível (27 e 236), junto com `auxc+=1` e `cmdsmax` 3.9–4.9k: é o DL de transição/load, não steady state.
+- `scrmax` 16–18 ms em 7 heartbeats (~1 a cada 30 s), com `p1max` baixo, `newc=0` e `auxc=0`. Não é parse, shader nem aux; é swap/OSD/IO do gfx thread ou scheduling. Candidato separado, precisa de timer dentro do `nx_VidExt_GL_SwapBuffers` (separar `jfgnx_menu_on_swap` de `SDL_GL_SwapWindow`) se se quiser fechar.
+- O stutter grande de 146 ms (`dlgapmax=145976`, `p1max=4684`, `scrmax=911`) é claramente o tick, não o plugin.
+
+#### Próximo run
+
+Frame Rate **60** + Restart, 3×, VSync off, Dither/Legacy iguais, com aquecimento e luta de ~10 s. Aí `p2max`/`ib+=`/`blits+=` voltam a aparecer e `imax`/`newc` medem o caminho de interpolação. Comparar `p1max`/`dlgapmax` com esta sessão e ver se os stutters de 16–18 ms do swap continuam.
+
+### Sessão 2026-12-09 23:16 (nxlink) — 3× a Frame Rate **60**; o stutter restante está fora do GLideN64
+
+Fonte: [`logs/nxlink-20261209-231627.log`](logs/nxlink-20261209-231627.log) (101 KB, 61 heartbeats). Mesmo NRO de 15 349 957 bytes. `config efectiva`: `nativeResFactor=3`, `copyAuxToRDRAM=1`, VSync off, Dither On, `interpolating=1` em todos os heartbeats. Níveis: 0 → 349 → 0 → 127 → 27 (sem combate; o bloco final é o hub 27 idle).
+
+#### Interpolação saudável no título/349
+
+| Cena | `scr/s` | `p2max` | `imax` | `blits` | `auxc/auxd` | `newc` |
+|---|---|---|---|---|---|---|
+| Título (0) | 56–59 | 0.5–1.0 ms | 1–86 µs | 43–54 / 2 s | 0/0 | 0 |
+| 349 | 56–58 | 1.0–1.5 ms (pico 13.3 ms na entrada) | 54–208 µs (pico na entrada) | 41–50 | 0/0 | 0 |
+| Hub 27 idle | 18–39 | **0** | 52–491 µs | 0 | **1 create na entrada, 0 destroys** | 0 |
+
+A 60 o `jfgnx_interp_frame_begin` reconstrói os mapas outra vez (~0.05–0.5 ms), mas continua uma ordem de grandeza abaixo dos picos de `p1max`; o Passo 12 continua fechado. `newc+=0` na sessão inteira: nenhum combiner novo, cache quente. O aux foi criado uma vez na entrada do 27 e **nunca destruído** — o fix da escala está validado também a 60.
+
+#### Os stutters que restam
+
+- `dlgapmax` 40–138 ms em quasi todas as janelas, com `p1max` tipicamente 3–17 ms. O pior caso do hub: `dlgapmax=138094` µs, `p1max=3790`, `scrmax=16869`, `newc=0`, `auxc=0`. O tempo não está no `ProcessDList` nem no interpolador.
+- `p1max` de 36–46 ms só nas entradas de nível (junto com `auxc+=1` e DLs de 3–4k comandos): transição/load.
+- `scrmax` 16–19 ms repetidamente (título e hub), com `p1max` baixo, `newc=0`, `auxc=0`. É o caminho de present/swap (OSD ou `SDL_GL_SwapWindow`), não parse/shader/aux.
+- `imax` ≤ 0.5 ms, `newc` 0, `auxc` 0: mapas, shaders e FBOs estão descartados como causa destes hitches.
+
+Conclusão: o GLideN64 já devolve em ~3–5 ms por DL; o que sobra é o **tick do jogo/runtime** (`dlgap`) e o **present/swap** (`scrmax`). 3× não entra na equação. Não vale a pena continuar a cortar flags do plugin (fast-math, LTO, `interpCopy`, mapas); os próximos passos são fora dele.
+
+#### Próximos testes, por ordem de custo
+
+1. **A/B nxlink off (Passo 13):** mesma cena, NRO igual, lançado pelo hbmenu/Album sem `nxlink` (`nxlink stdout: not connected`). Ler `dlgapmax`/`p1max` no `jetforcegemini.log` do SD. Se `dlgapmax` cair, o I/O de log (`fflush` por linha no fio + SD) é o hitch; aí sim vale batch de `fflush`.
+2. **Separar o swap:** timer dentro de `nx_VidExt_GL_SwapBuffers` entre `jfgnx_menu_on_swap` (OSD) e `SDL_GL_SwapWindow`. Se os 16–19 ms forem OSD, é o overlay; se forem `SwapWindow`, é VI/compositor.
+3. **Contenção de threads:** o log mostra `Game Start Thread`, `SP Task Thread`, `VI Thread` e `Timer Thread` todos no **core 1**, com VI/Timer de prioridade superior ao jogo; o gfx está no core 2 e main/audio no 0. Medir o core mask disponível e testar mover SP/VI/Timer (ou o jogo) para outro core é a hipótese para os `dlgap` de 100+ ms. Precisa de A/B e de confirmar se o core 3 está disponível na app.
+
+Nada disto se aplica sem log: o próximo run útil é o A/B sem nxlink ou o split do swap, não mais um patch no renderer.
+
+### A/B 2026-12-09 23:26 — sem nxlink: stutters idênticos; Passo 13 fechado
+
+Fonte SD via sys-ftpd: [`logs/sd-20261210-ab.log`](logs/sd-20261210-ab.log) (58 heartbeats, `nxlink stdout: not connected`), copiado de `sdmc:/switch/jetforcegemini-nx/jetforcegemini.log`. Mesmo NRO, 3×, FR60, VSync off, Dither On; níveis 0 → 349 → 0 → 127 → 27. Sessão sem combate, como a de 23:16.
+
+Comparação com a sessão nxlink de 23:16 (`logs/nxlink-20261209-231627.log`), só o bloco **hub 27 steady** (`cmds=174`, `p2=0`, `auxc=0`), mediana/máximo:
+
+| Campo | nxlink ligado (n=45) | sem nxlink (n=38) |
+|---|---|---|
+| `dlgapavg` µs | 20 521 / 25 093 | 19 900 / 27 244 |
+| `dlgapmax` µs | 60 329 / **138 094** | 59 117 / **169 565** |
+| `p1max` µs | 5 551 / 17 064 | 5 339 / 16 087 |
+| `scrmax` µs | 1 449 / 16 869 | 1 245 / 20 416 |
+| `scr/s` | 26 / 39 | 25 / 37 |
+| `newc` | 0 | 0 |
+| `auxc`/`auxd` | 0/0 | 0/0 |
+
+Título também igual (`dlgapavg` ~40 ms, `scr/s` 58–60, `p2max` ~0.7–0.8 ms).
+
+**Conclusão:** ligar/desligar nxlink não muda `p1`, ticks, `dlgap` nem `scrmax`. O `fflush` duplo (socket + SD) **não** é a causa dos stutters. Passo 13 pode ser dado por fechado; não vale batch de `fflush`.
+
+O que resta, agora sem hipótese de I/O:
+
+1. **`dlgapmax` ~59–60 ms de mediana** no hub, com `p1max` ~5 ms: o tempo está no tick do jogo/runtime ou no scheduling, não no plugin. `Game Start`, `SP Task`, `VI` e `Timer` partilham o **core 1**; VI/Timer têm prioridade superior ao jogo.
+2. **`scrmax` 16–20 ms** esporádico com `p1max` baixo: present/swap/OSD. Ainda não se sabe se é `jfgnx_menu_on_swap` (overlay) ou `SDL_GL_SwapWindow`.
+3. `newc=0`, `auxc=0`, `imax` ≤ 0.5 ms: shader, aux e mapas continuam descartados.
+
+Próximos testes (por custo):
+
+- **Zero código:** Show FPS **off**, mesma cena. Se os picos de `scrmax` desaparecerem, o OSD é o culpado; se ficarem, é o swap/VI.
+- **Instrumentação:** log de tick lento (`work` vs `sync` em `jfg_frame_sync`, só quando > 50 ms), split `jfgnx_menu_on_swap`/`SDL_GL_SwapWindow` e core mask no boot. Isto separa tick de jogo, espera de VI e OSD/swap sem novo renderer.
+- **Threads:** só depois do core mask; testar mover `SP Task`/`VI`/`Timer` (ou o jogo) de core com A/B.

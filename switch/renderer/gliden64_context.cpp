@@ -19,6 +19,7 @@
 #include <SDL.h>
 
 extern "C" uint32_t jfgnx_take_dl_command_count();
+extern "C" uint32_t jfgnx_gliden64_combiner_count();
 extern "C" void jfgnx_interp_frame_begin(bool wanted);
 extern "C" void jfgnx_rt64ex_save_state();
 extern "C" void jfgnx_rt64ex_restore_state();
@@ -98,6 +99,14 @@ std::atomic<uint32_t> g_dl_gap_count{0};
 std::atomic<uint32_t> g_scr_total_us{0};
 std::atomic<uint32_t> g_scr_max_us{0};
 std::atomic<uint32_t> g_scr_count{0};
+// Worst DL in the window, not just the last one: a hidden 20-50 ms hitch
+// between heartbeats was invisible when `p1`/`p2` only showed the last DL.
+std::atomic<uint32_t> g_p1_max_us{0};
+std::atomic<uint32_t> g_p2_max_us{0};
+std::atomic<uint32_t> g_cmds_max{0};
+// Time inside jfgnx_interp_frame_begin (previous_by_id / id_counts rebuild).
+// If this stays small while p1max spikes, the std::maps are not the stutter.
+std::atomic<uint32_t> g_interp_max_us{0};
 // Present-path accounting for the 20-30 presents/s fight: total swaps (g_scr_count),
 // in-between presents, cap skips and the allowed value seen per update_screen call.
 std::atomic<uint32_t> g_ib_presents{0};
@@ -424,12 +433,16 @@ void GLideN64Context::send_dl(const OSTask *task) {
     using Clock = std::chrono::steady_clock;
     const auto pass1_start = Clock::now();
     const bool interpolating = nx::interpolating();
+    const auto interp_start = Clock::now();
     jfgnx_interp_frame_begin(interpolating);
+    note_max(g_interp_max_us, static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - interp_start).count()));
     jfgnx_rt64ex_save_state();
     ProcessDList();
     const uint32_t pass1_us = static_cast<uint32_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass1_start).count());
     jfgnx_pass1_us.store(pass1_us, std::memory_order_relaxed);
+    note_max(g_p1_max_us, pass1_us);
     // Keep the last completed pass 2 visible while this DL's pass 1 runs.
     // update_screen's present cap uses it; resetting to 0 here made allowed=1
     // during pass 1 and cut the in-between present on the next VI. It is set
@@ -437,6 +450,7 @@ void GLideN64Context::send_dl(const OSTask *task) {
 
     const uint32_t cmds = jfgnx_take_dl_command_count();
     g_last_dl_cmds.store(cmds, std::memory_order_relaxed);
+    note_max(g_cmds_max, cmds);
     if (n == 1) {
         nx_log("ProcessDList #1 cmds=%u pass1_us=%u", cmds, pass1_us);
     }
@@ -462,6 +476,7 @@ void GLideN64Context::send_dl(const OSTask *task) {
         const uint32_t pass2_us = static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass2_start).count());
         jfgnx_pass2_us.store(pass2_us, std::memory_order_relaxed);
+        note_max(g_p2_max_us, pass2_us);
         jfgnx_interp_pass2_done(pass2_us);
 
         if (g_pare.load()) {
@@ -514,6 +529,7 @@ void GLideN64Context::update_screen() {
         static uint32_t last_blits = 0;
         static uint32_t last_auxc = 0;
         static uint32_t last_auxd = 0;
+        static uint32_t last_combiners = 0;
         const auto now = std::chrono::steady_clock::now();
         if (n == 1 || now - last >= std::chrono::seconds(2)) {
             const uint32_t elapsed_ms = static_cast<uint32_t>(
@@ -543,10 +559,19 @@ void GLideN64Context::update_screen() {
             const uint32_t cap = g_cap_skips.exchange(0, std::memory_order_relaxed);
             const uint32_t a1 = g_allowed1.exchange(0, std::memory_order_relaxed);
             const uint32_t a2 = g_allowed2.exchange(0, std::memory_order_relaxed);
+            const uint32_t p1max = g_p1_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t p2max = g_p2_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t imax = g_interp_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t cmdsmax = g_cmds_max.exchange(0, std::memory_order_relaxed);
+            const uint32_t combiners = jfgnx_gliden64_combiner_count();
+            const uint32_t newc =
+                (last_combiners == 0 || combiners < last_combiners) ? 0 : combiners - last_combiners;
+            last_combiners = combiners;
             nx_log("gfx heartbeat send_dl=%u (%u/s) update_screen=%u (%u/s) interpolating=%d "
                    "p1=%u p2=%u cmds=%u over=%u hold+=%u wait+=%u drop+=%u overs+=%u blits+=%u "
                    "auxc+=%u auxd+=%u dlgapavg=%u dlgapmax=%u scravg=%u scrmax=%u "
-                   "scr/s=%u ib+=%u cap+=%u a1+=%u a2+=%u",
+                   "scr/s=%u ib+=%u cap+=%u a1+=%u a2+=%u p1max=%u p2max=%u imax=%u "
+                   "cmdsmax=%u newc+=%u",
                    dl, ticks_s, n, screens_s,
                    nx::interpolating() ? 1 : 0, jfgnx_pass1_us.load(std::memory_order_relaxed),
                    jfgnx_pass2_us.load(std::memory_order_relaxed),
@@ -554,7 +579,7 @@ void GLideN64Context::update_screen() {
                    jfgnx_interp_last_over.load(std::memory_order_relaxed), holds - last_holds,
                    waits - last_waits, drops - last_drops, overs - last_overs, blits - last_blits,
                    auxc - last_auxc, auxd - last_auxd, gap_avg, gap_max, scr_avg, scr_max,
-                   scr_s, ib, cap, a1, a2);
+                   scr_s, ib, cap, a1, a2, p1max, p2max, imax, cmdsmax, newc);
             last = now;
             last_dl = dl;
             last_us = n;
