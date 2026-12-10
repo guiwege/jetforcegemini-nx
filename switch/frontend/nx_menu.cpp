@@ -791,6 +791,11 @@ void count_frame(uint64_t now) {
     frames_counted++;
     if (now - fps_window_start_ms >= 1000) {
         fps = static_cast<int>(frames_counted * 1000 / (now - fps_window_start_ms));
+        // Frame Rate 30 presents one picture per game tick; the 1 s window can
+        // still land on 31 after a late VI. Never show more than the cap.
+        if (!nx::interpolating() && fps > 30) {
+            fps = 30;
+        }
         frames_counted = 0;
         fps_window_start_ms = now;
         const uint32_t holds = jfgnx_interp_holds.load(std::memory_order_relaxed);

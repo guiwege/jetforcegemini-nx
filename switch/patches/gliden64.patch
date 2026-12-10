@@ -11,14 +11,17 @@
 #   F3D.cpp: unmasked gSPSegment (F3DJFG uses F3D_MoveWord)
 #   GBI.cpp: after F3DJFG_Init() install 1-Gfx no-op 0x64; JFGNX_OnMicrocode
 #            PARE-stops if CRC/type is not F3DJFG 0xbde9d1fb
-#   DisplayWindow: reapplyAspect() recreates the drawer after AspectRatio
-#          changes; isAdjustScreen() also requires jfgnx_gliden_adjust_screen()
-#          (jfg_widescreen_active) so a title frame with AR=3 skips the 4:3 hack
+#   DisplayWindow: reapplyAspect() recomputes window/scale and the overscan
+#          cache after AspectRatio changes (no drawer destroy: keeps FBOs,
+#          textures and compiled combiners); isAdjustScreen() also requires
+#          jfgnx_gliden_adjust_screen() (jfg_widescreen_active) so a title frame
+#          with AR=3 skips the 4:3 hack
 #   FrameBuffer: interpCopy saves the real color before pass 2; interpSwapColor
 #          ping-pongs slot 0 (no 4 extra blits); 2 extra FBO slots kept in the
 #          struct (slot 1 unused). FullSync/SETCIMG skip copyAux+removeAux when
-#          ctDisable+fbInfoDisabled (keep 1× shadow FBOs); aux create/destroy
-#          counters
+#          ctDisable+fbInfoDisabled (keep 1× shadow FBOs); saveBuffer compares
+#          aux against their 1× init scale instead of nativeResFactor (no
+#          per-SETCIMG destroy/recreate); aux create/destroy counters
 #   ColorBufferToRDRAM: early-return ctDisable before _prepareCopy
 #   gDP.cpp: FullSync does not destroy aux when the RDRAM copy is a no-op
 #   gSP.cpp: RT64EX_OnDmaMatrix after RSP_LoadMatrix / before copy-or-multiply;
@@ -71,20 +74,22 @@ index c7858372..0e13c338 100644
  {
  	if (m_shadersLoaded >= m_combiners.size())
 diff --git a/src/Combiner.h b/src/Combiner.h
-index bc69b8e7..83d357e9 100644
+index bc69b8e7..f6e8fd77 100644
 --- a/src/Combiner.h
 +++ b/src/Combiner.h
-@@ -148,6 +148,8 @@ public:
+@@ -148,6 +148,10 @@ public:
  
  	void setPolygonMode(DrawingState _drawingState);
  	bool isRectMode() const { return m_rectMode; }
 +	// HOME never reaches plugin shutdown, so flush the shader cache from VidExt swap.
 +	void saveShadersStorageIfChanged();
++	// JFGNX diagnostics: compiled combiner programs (delta = new shaders in a window).
++	u32 getCombinerCount() const { return static_cast<u32>(m_combiners.size()); }
  
  private:
  	CombinerInfo()
 diff --git a/src/DisplayWindow.cpp b/src/DisplayWindow.cpp
-index 59725f62..411578e1 100644
+index 59725f62..9be8f10e 100644
 --- a/src/DisplayWindow.cpp
 +++ b/src/DisplayWindow.cpp
 @@ -8,6 +8,8 @@
@@ -96,16 +101,18 @@ index 59725f62..411578e1 100644
  bool DisplayWindow::start()
  {
  	if (!_start())
-@@ -142,6 +144,19 @@ void DisplayWindow::updateScale()
+@@ -142,6 +144,21 @@ void DisplayWindow::updateScale()
  	m_scaleY = static_cast<f32>(m_height) / static_cast<f32>(VI.height);
  }
  
 +void DisplayWindow::reapplyAspect()
 +{
-+	m_drawer._destroyData();
 +	_setBufferSize();
 +	updateScale();
-+	m_drawer._initData();
++	// Only the overscan cache stores window-dependent sizes. Recreating the
++	// drawer here also dropped every framebuffer, texture and combiner program,
++	// so the title->gameplay AR switch recompiled shaders for seconds.
++	frameBufferList().init();
 +}
 +
 +bool DisplayWindow::isAdjustScreen() const
@@ -140,7 +147,7 @@ index a1cf83d4..9b70fd67 100644
  
  	GraphicsDrawer & getDrawer() { return m_drawer; }
 diff --git a/src/FrameBuffer.cpp b/src/FrameBuffer.cpp
-index 9d6ba513..e62f360e 100644
+index 9d6ba513..270bec46 100644
 --- a/src/FrameBuffer.cpp
 +++ b/src/FrameBuffer.cpp
 @@ -1,6 +1,9 @@
@@ -281,6 +288,37 @@ index 9d6ba513..e62f360e 100644
  			FrameBuffer_CopyToRDRAM(m_pCurrent->m_startAddress, true);
  			removeBuffer(m_pCurrent->m_startAddress);
  		}
+@@ -813,9 +894,17 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
+ 		removeIntersections();
+ 	}
+ 
+-	const float scaleX = config.frameBufferEmulation.nativeResFactor == 0 ?
+-		wnd.getScaleX() :
+-		static_cast<float>(config.frameBufferEmulation.nativeResFactor);
++	// init() pins auxiliary buffers to m_scale=1 when copyAuxToRDRAM is on so
++	// 8-bit shadows stay at 1x. Comparing that against nativeResFactor removed
++	// and re-created the same aux FBO (plus texture) on every SETCIMG, which
++	// defeats keeping aux buffers alive under ctDisable.
++	const bool targetIsAuxiliary = _width != VI.width || _size < G_IM_SIZ_16b;
++	const float scaleX =
++		(targetIsAuxiliary && config.frameBufferEmulation.copyAuxToRDRAM != 0) ?
++		1.0f :
++		(config.frameBufferEmulation.nativeResFactor == 0 ?
++			wnd.getScaleX() :
++			static_cast<float>(config.frameBufferEmulation.nativeResFactor));
+ 
+ 	if (m_pCurrent == nullptr || m_pCurrent->m_startAddress != _address || m_pCurrent->m_width != _width)
+ 		m_pCurrent = findBuffer(_address);
+@@ -1327,6 +1416,9 @@ f32 FrameBufferList::OverscanBuffer::getScaleY(u32 _fullHeight) const
+ 
+ void FrameBufferList::OverscanBuffer::init()
+ {
++	// init() can run again on aspect changes; don't leak the previous FBO.
++	if (m_enabled)
++		destroy();
+ 	m_enabled = config.frameBufferEmulation.enableOverscan != 0;
+ 	if (m_enabled)
+ 		m_FBO = gfxContext.createFramebuffer();
 diff --git a/src/FrameBuffer.h b/src/FrameBuffer.h
 index 6e06dae4..cc986588 100644
 --- a/src/FrameBuffer.h

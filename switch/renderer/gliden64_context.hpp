@@ -44,6 +44,11 @@ private:
     // must not call UpdateScreen or the overlay stays at 60 (Goemon counts swaps).
     uint32_t presents_dl_index_ = 0;
     uint32_t presents_this_dl_ = 0;
+    // Frame Rate 30: one picture per main-loop tick (JFG submits two DLs per
+    // tick). 0xFFFFFFFF = no tick presented yet. last_present_us_ is the stall
+    // guard that keeps a late VI from freezing the image.
+    uint32_t last_present_tick_ = 0xFFFFFFFFu;
+    uint64_t last_present_us_ = 0;
 };
 
 std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(

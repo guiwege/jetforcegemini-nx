@@ -31,8 +31,9 @@ build. That is with **Clock Profile** 1 (Docked GPU, the default) or
 The game still ticks at its original **30 fps**. **Frame Rate 60** (the default)
 adds an interpolated extra picture between ticks so motion looks like 60;
 **30** is one picture per tick. Heavy scenes drop the extra picture instead of
-hitching. **4:3** is the default picture. **16:9** after Restart shows extra
-world in gameplay (no stretch); title and menus stay 4:3 with black bars.
+hitching. **16:9** is the default picture: after Restart, gameplay fills
+1280×720 with extra world (no stretch); title and menus stay 4:3 with black
+bars. **4:3** is the original framing.
 Clock Profile **2 / 3** are a no-op. Details under [Known issues](#known-issues).
 
 ## What you need
@@ -230,11 +231,11 @@ Aspect ratio, internal resolution, and **Graphics** apply on the next start
 
 | Section | What you'll find there |
 |---|---|
-| **Display** | **4:3** (default, original framing with black bars) or **16:9** (gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre); internal resolution **1×** (320×240, native), **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
+| **Display** | **16:9** (default: gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre) or **4:3** (original framing with black bars); internal resolution **1×** (320×240, native), **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
 | **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times and last-second hold / wait / drop) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
-| **Graphics** | GLideN64 seed, after Restart. Defaults are the Tegra set: Vertical Sync **On**; **8-bit Shadows** On (native 8-bit, less fill); **2D Backgrounds** One piece; **Dither** Off; **Software Clip** Off; **Legacy Blend** On; **Ignore BG Filter** On. |
+| **Graphics** | GLideN64 seed, after Restart. Defaults: Vertical Sync **Off**; **8-bit Shadows** On (native 8-bit, less fill); **2D Backgrounds** One piece; **Dither** On; **Software Clip** Off; **Legacy Blend** On; **Ignore BG Filter** On. |
 | **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3) and speeds; camera and aim. No mouse/keyboard. |
 | **Menu** | Orange or gray theme, opacity, size |
 
@@ -253,10 +254,10 @@ at 0) instead of hitching. The overlay FPS number is **presents** (screen
 swaps), not game ticks. Soft shadows and the CPU reticle can still step at
 30 in this build while the 3D scene interpolates.
 
-**4:3** keeps black bars on the 1280×720 screen. **16:9** after Restart
-fills that screen in **gameplay** with extra world at the sides (no stretch).
-Title, logos, and the front-end stay **4:3** with black bars. HUD stays in
-the centre 4:3, not the corners.
+**16:9** (the default) after Restart fills the 1280×720 screen in **gameplay**
+with extra world at the sides (no stretch). Title, logos, and the front-end
+stay **4:3** with black bars. HUD stays in the centre 4:3, not the corners.
+**4:3** keeps black bars on the whole screen.
 
 ## Performance
 

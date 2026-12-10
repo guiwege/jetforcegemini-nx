@@ -32,6 +32,7 @@
 
 #include "3DMath.h"
 #include "CRC.h"
+#include "Combiner.h"
 #include "Config.h"
 #include "FrameBuffer.h"
 #include "GBI.h"
@@ -58,6 +59,12 @@ std::atomic<uint32_t> jfgnx_interp_copy_blits{0};
 // should stay ~0 once FullSync/SETCIMG stop destroy+recreate under ctDisable.
 std::atomic<uint32_t> jfgnx_aux_creates{0};
 std::atomic<uint32_t> jfgnx_aux_destroys{0};
+
+// Diagnostics only: number of compiled combiners, so the heartbeat can show
+// how many new shader programs a window needed (compile stutter vs fill).
+extern "C" u32 jfgnx_gliden64_combiner_count() {
+	return CombinerInfo::get().getCombinerCount();
+}
 
 void jfgnx_log_effective_gliden64_config() {
 	static bool logged = false;
@@ -690,6 +697,10 @@ extern "C" void jfgnx_interp_frame_begin(bool wanted) {
 		collect_maps = false;
 		pass2_work = false;
 		drop_interp_maps();
+		// A Frame Rate switch at runtime must not leave an older in-between
+		// eligible for the next VI (it would bypass the 30 fps per-tick cap).
+		in_between.clear();
+		in_between_shown = nullptr;
 		return;
 	}
 

@@ -27,7 +27,7 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
      "4:3 is the original framing, with black bars. 16:9 gameplay fills 1280x720 with extra world "
      "at the sides (no stretch); title and menus stay 4:3; HUD stays in the centre.",
-     1, {"16:9", "4:3"}, 0, 0, 0, true},
+     0, {"16:9", "4:3"}, 0, 0, 0, true},
     {"Display", "native_res", "Resolution",
      "Internal resolution. 1x is native N64 (320x240), the lightest option for heavy scenes. 2x is "
      "the default. 3x fills the height of the 720p screen. Applies after Restart.",
@@ -51,7 +51,7 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Graphics", "vsync", "Vertical Sync",
      "Wait for the display before swapping. Off can raise presents when a frame is already late, with tearing. "
      "Applies after Restart.",
-     1, OFF_ON, 0, 0, 0, true},
+     0, OFF_ON, 0, 0, 0, true},
     {"Graphics", "copy_aux", "8-bit Shadows",
      "On keeps soft shadows at native 8-bit (less fill). Off draws them at the internal resolution (sharper, "
      "heavier). Applies after Restart.",
@@ -61,7 +61,7 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      0, {"One piece", "Stripped"}, 0, 0, 0, true},
     {"Graphics", "dither", "Dither",
      "Off skips quantize and blue-noise on RDRAM images. On is the desktop default. Applies after Restart.",
-     0, OFF_ON, 0, 0, 0, true},
+     1, OFF_ON, 0, 0, 0, true},
     {"Graphics", "clipping", "Software Clip",
      "Off skips GLideN64's CPU triangle clip path. On can cost in busy scenes. Applies after Restart.",
      0, OFF_ON, 0, 0, 0, true},
