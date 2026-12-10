@@ -227,7 +227,7 @@ jfgnx_pick_source(JFGNX_WINDOW
   "${SWITCH_DIR}/platform/window.c"
 )
 # core_switch is VidExt 3.3 core + in-memory Config + strong dlsym.
-# Renderer: GLideN64Context (PluginStartup / one ProcessDList / UpdateScreen).
+# Renderer: GLideN64Context (PluginStartup / interpolated ProcessDList / UpdateScreen).
 jfgnx_pick_source(JFGNX_CORE_SWITCH
   "${SWITCH_DIR}/core_switch.cpp"
 )
@@ -383,7 +383,11 @@ target_include_directories(RecompiledFuncs PRIVATE
   ${RECOMP_INCLUDES}
   "${SWITCH_DIR}/shim"
 )
-target_compile_options(RecompiledFuncs PRIVATE ${RECOMP_C_FLAGS})
+# Toolchain Release is -g -O2; this -O3 is last so GCC uses it.
+target_compile_options(RecompiledFuncs PRIVATE
+  ${RECOMP_C_FLAGS}
+  $<$<CONFIG:Release>:-O3>
+)
 # No RECOMP_FUNC_WEAK: this game has no PatchesLib. Wrappers live in jfg_wrapped.c.
 
 # GLideN64 as a static mupen64plus plugin: desktop GL through Mesa/EGL (same
@@ -415,11 +419,15 @@ list(APPEND GLIDEN64_SOURCES
 if(NOT EXISTS "${SWITCH_DIR}/gliden64_jfg.cpp")
   message(FATAL_ERROR "switch/gliden64_jfg.cpp is missing")
 endif()
+if(NOT EXISTS "${SWITCH_DIR}/gliden64_rt64ex.cpp")
+  message(FATAL_ERROR "switch/gliden64_rt64ex.cpp is missing")
+endif()
 set(GLIDEN64_JFG_SRC "${SWITCH_DIR}/gliden64_jfg.cpp")
 
 add_library(GLideN64 STATIC
   ${GLIDEN64_SOURCES}
   ${GLIDEN64_JFG_SRC}
+  "${SWITCH_DIR}/gliden64_rt64ex.cpp"
 )
 target_include_directories(GLideN64 PRIVATE
   "${SWITCH_DIR}/shim"
@@ -448,9 +456,14 @@ set_target_properties(GLideN64 PROPERTIES
   CXX_STANDARD_REQUIRED YES
   CXX_EXTENSIONS ON
 )
+# -ffast-math only on the plugin (NEON/3DMath). RecompiledFuncs is MIPS
+# recomp (IEEE/overflow); do not put this on the NRO or link line (LTO
+# would then apply it to the whole program).
 target_compile_options(GLideN64 PRIVATE
   -Wno-narrowing
   $<$<COMPILE_LANGUAGE:CXX>:-fpermissive>
+  $<$<CONFIG:Release>:-O3>
+  $<$<CONFIG:Release>:-ffast-math>
 )
 # Tegra X1 (Cortex-A57) has the optional ARMv8 CRC32 extension; the
 # CRC32_ARMV8.cpp path needs it even if the rest of the plugin does not.
@@ -544,6 +557,7 @@ target_compile_options(jetforcegemini-nx PRIVATE
   -Wno-unused-parameter
   -Wno-missing-field-initializers
   ${SDL2_CFLAGS_OTHER}
+  $<$<CONFIG:Release>:-O3>
 )
 
 # libnx default stacks are 128 KiB; recomp threads need ~1 MiB (see platform/threads).
@@ -566,6 +580,27 @@ target_link_libraries(jetforcegemini-nx PRIVATE
 jfgnx_gl_libs(jetforcegemini-nx)
 
 jfgnx_nro(jetforcegemini-nx "Jet Force Gemini NX" "JetForceGemini-NX")
+
+# LTO/IPO, Release only. GLideN64 upstream USE_IPO does not run on this static
+# add_library. Do not IPO imgui / N64MR / hello. -ffast-math is only on GLideN64.
+include(CheckIPOSupported)
+check_ipo_supported(RESULT JFGNX_IPO_SUPPORTED OUTPUT JFGNX_IPO_OUTPUT LANGUAGES C CXX)
+if(JFGNX_IPO_SUPPORTED)
+  message(STATUS
+    "JetForceGeminiNX: IPO/LTO supported — enabling Release on "
+    "GLideN64, RecompiledFuncs, jetforcegemini-nx")
+  foreach(_jfgnx_ipo_tgt IN ITEMS RecompiledFuncs GLideN64 jetforcegemini-nx)
+    set_property(TARGET ${_jfgnx_ipo_tgt} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+      set_property(TARGET ${_jfgnx_ipo_tgt} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+  endforeach()
+  unset(_jfgnx_ipo_tgt)
+  # GCC LTO codegen uses the link-line -O (toolchain Release is -O2).
+  target_link_options(jetforcegemini-nx PRIVATE $<$<CONFIG:Release>:-O3>)
+else()
+  message(WARNING "JetForceGeminiNX: IPO/LTO not supported:\n${JFGNX_IPO_OUTPUT}")
+endif()
 
 message(STATUS
   "JetForceGeminiNX ${PROJECT_VERSION} — jetforcegemini_hello + jetforcegemini-nx "

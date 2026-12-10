@@ -3,7 +3,8 @@
 
 // RendererContext over statically linked GLideN64 (Mesa/EGL, GL 3.3 core on
 // the gfx thread). PluginStartup / InitiateGFX / RomOpen run in the ctor.
-// One ProcessDList per send_dl (no interpolation second pass).
+// Interpolated 60: pass 1 records matrices; pass 2 (when budget allows) lerps
+// them. update_screen holds the front buffer so N+2 is not shown before N+1.
 
 #include <cstdint>
 #include <memory>
@@ -34,6 +35,15 @@ private:
     bool valid_ = false;
     bool plugin_started_ = false;
     bool rom_open_ = false;
+    // 3 held VIs max, so single-buffered scenes drop to 15 Hz at worst; a real
+    // RDP freeze would avoid it.
+    static constexpr uint32_t MAX_HELD_PRESENTS = 3;
+    uint32_t presented_origin_ = 0;
+    uint32_t held_presents_ = 0;
+    // Swaps already issued for g_send_dl_count. Leftover VIs of the same picture
+    // must not call UpdateScreen or the overlay stays at 60 (Goemon counts swaps).
+    uint32_t presents_dl_index_ = 0;
+    uint32_t presents_this_dl_ = 0;
 };
 
 std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(

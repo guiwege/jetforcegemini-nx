@@ -6,6 +6,7 @@
 #include "jfg_rt64.h"
 #include "librecomp/addresses.hpp"
 #include "nx_log.hpp"
+#include "nx_settings.h"
 #include "recomp.h"
 #include "ultramodern/ultramodern.hpp"
 
@@ -16,6 +17,33 @@
 #include <cstring>
 
 #include <SDL.h>
+
+extern "C" uint32_t jfgnx_take_dl_command_count();
+extern "C" void jfgnx_interp_frame_begin(bool wanted);
+extern "C" void jfgnx_rt64ex_save_state();
+extern "C" void jfgnx_rt64ex_restore_state();
+extern "C" bool jfgnx_interp_begin_second_pass(uint32_t first_pass_us, bool wanted);
+extern "C" void jfgnx_interp_end_second_pass();
+extern "C" bool jfgnx_interp_present_in_between(uint32_t origin);
+extern "C" void jfgnx_interp_present_done();
+extern "C" bool jfgnx_front_buffer_redrawn(uint32_t origin);
+extern "C" void jfgnx_interp_pass2_done(uint32_t us);
+// Strong definition: n64modernruntime.patch (events.cpp, Switch).
+extern "C" bool jfgnx_claim_screen_update();
+
+// Last display list's pass times in microseconds (pass 2 is 0 when the in-between
+// was dropped). The FPS overlay reads these.
+std::atomic<uint32_t> jfgnx_pass1_us{0};
+std::atomic<uint32_t> jfgnx_pass2_us{0};
+// Lifetime hold count; wait/drop/over/blits live in gliden64_rt64ex.cpp.
+extern std::atomic<uint32_t> jfgnx_interp_holds;
+extern std::atomic<uint32_t> jfgnx_interp_waits;
+extern std::atomic<uint32_t> jfgnx_interp_dropped;
+extern std::atomic<uint32_t> jfgnx_interp_last_over;
+extern std::atomic<uint32_t> jfgnx_interp_overs;
+extern std::atomic<uint32_t> jfgnx_interp_copy_blits;
+extern std::atomic<uint32_t> jfgnx_aux_creates;
+extern std::atomic<uint32_t> jfgnx_aux_destroys;
 
 #define M64P_PLUGIN_PROTOTYPES 1
 #include "m64p_common.h"
@@ -43,10 +71,57 @@ const unsigned int rdram_size = static_cast<unsigned int>(recomp::mem_size);
 
 std::atomic<uint32_t> g_send_dl_count{0};
 std::atomic<uint32_t> g_update_screen_count{0};
+std::atomic<uint32_t> g_last_dl_cmds{0};
 std::atomic<bool> g_pare{false};
+
+// Diagnostic only: time between send_dl calls (game tick, not ProcessDList) and
+// time inside UpdateScreen (present blit / swap / shader-storage save). Logged
+// on the existing 2 s heartbeat; no overlay or menu change.
+using SteadyClock = std::chrono::steady_clock;
+
+uint64_t steady_us() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            SteadyClock::now().time_since_epoch()).count());
+}
+
+void note_max(std::atomic<uint32_t> &dst, uint32_t v) {
+    uint32_t cur = dst.load(std::memory_order_relaxed);
+    while (v > cur &&
+           !dst.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+}
+
+std::atomic<uint64_t> g_last_dl_end_us{0};
+std::atomic<uint32_t> g_dl_gap_total_us{0};
+std::atomic<uint32_t> g_dl_gap_max_us{0};
+std::atomic<uint32_t> g_dl_gap_count{0};
+std::atomic<uint32_t> g_scr_total_us{0};
+std::atomic<uint32_t> g_scr_max_us{0};
+std::atomic<uint32_t> g_scr_count{0};
+// Present-path accounting for the 20-30 presents/s fight: total swaps (g_scr_count),
+// in-between presents, cap skips and the allowed value seen per update_screen call.
+std::atomic<uint32_t> g_ib_presents{0};
+std::atomic<uint32_t> g_cap_skips{0};
+std::atomic<uint32_t> g_allowed1{0};
+std::atomic<uint32_t> g_allowed2{0};
+
+// Includes the present blit, SDL_GL_SwapWindow and the swap-time
+// saveShadersStorageIfChanged.
+void timed_update_screen() {
+    const uint64_t start = steady_us();
+    UpdateScreen();
+    const uint32_t us = static_cast<uint32_t>(steady_us() - start);
+    g_scr_total_us.fetch_add(us, std::memory_order_relaxed);
+    g_scr_count.fetch_add(1, std::memory_order_relaxed);
+    note_max(g_scr_max_us, us);
+}
 
 bool should_log_count(uint32_t n) {
     return n <= 8 || (n % 60) == 0;
+}
+
+uint32_t per_sec(uint32_t delta, uint32_t elapsed_ms) {
+    return elapsed_ms > 0 ? (delta * 1000u) / elapsed_ms : 0;
 }
 
 int16_t rdram_s16(uint8_t *rdram, uint32_t addr) {
@@ -186,7 +261,7 @@ GLideN64Context::GLideN64Context(uint8_t *rdram, ultramodern::renderer::WindowHa
     // create_window already seeded before PluginStartup (ConfigSetDefault is
     // only-if-absent). Seed again after: a version mismatch can
     // ConfigDeleteSection, and RomOpen's Config_LoadConfig must see the JFG
-    // copy-buffer / AspectRatio 1 and nativeRes 2|3.
+    // copy-buffer / AspectRatio 1 and nativeRes 1|2|3.
     jfgnx_seed_gliden64_config();
 
     ultramodern::renderer::ViRegs *vi = ultramodern::renderer::get_vi_regs();
@@ -238,6 +313,8 @@ GLideN64Context::GLideN64Context(uint8_t *rdram, ultramodern::renderer::WindowHa
         return;
     }
     rom_open_ = true;
+    // Config_LoadConfig has copied the in-memory map into config.*.
+    jfgnx_log_effective_gliden64_config();
     if (!log_gl_strings()) {
         RomClosed();
         rom_open_ = false;
@@ -269,8 +346,21 @@ void GLideN64Context::enable_instant_present() {}
 
 void GLideN64Context::send_dl(const OSTask *task) {
     struct SendDlBusy {
-        SendDlBusy() { jfg_send_dl_begin(); }
-        ~SendDlBusy() { jfg_send_dl_end(); }
+        SendDlBusy() {
+            const uint64_t now = steady_us();
+            const uint64_t prev = g_last_dl_end_us.load(std::memory_order_relaxed);
+            if (prev != 0 && now > prev) {
+                const uint32_t gap = static_cast<uint32_t>(now - prev);
+                g_dl_gap_total_us.fetch_add(gap, std::memory_order_relaxed);
+                g_dl_gap_count.fetch_add(1, std::memory_order_relaxed);
+                note_max(g_dl_gap_max_us, gap);
+            }
+            jfg_send_dl_begin();
+        }
+        ~SendDlBusy() {
+            jfg_send_dl_end();
+            g_last_dl_end_us.store(steady_us(), std::memory_order_relaxed);
+        }
     } send_dl_busy;
 
     if (!valid_ || g_pare.load() || task == nullptr) {
@@ -330,20 +420,60 @@ void GLideN64Context::send_dl(const OSTask *task) {
         }
     }
 
-    // One ProcessDList. No interpolation second pass, no RT64EX save/restore.
     jfgnx_sync_gliden64_aspect();
-    const auto t0 = std::chrono::steady_clock::now();
+    using Clock = std::chrono::steady_clock;
+    const auto pass1_start = Clock::now();
+    const bool interpolating = nx::interpolating();
+    jfgnx_interp_frame_begin(interpolating);
+    jfgnx_rt64ex_save_state();
     ProcessDList();
-    const uint32_t ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
-            .count());
+    const uint32_t pass1_us = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass1_start).count());
+    jfgnx_pass1_us.store(pass1_us, std::memory_order_relaxed);
+    // Keep the last completed pass 2 visible while this DL's pass 1 runs.
+    // update_screen's present cap uses it; resetting to 0 here made allowed=1
+    // during pass 1 and cut the in-between present on the next VI. It is set
+    // to 0 below only when the pass-2 gate rejects this DL.
+
+    const uint32_t cmds = jfgnx_take_dl_command_count();
+    g_last_dl_cmds.store(cmds, std::memory_order_relaxed);
+    if (n == 1) {
+        nx_log("ProcessDList #1 cmds=%u pass1_us=%u", cmds, pass1_us);
+    }
 
     if (g_pare.load()) {
         valid_ = false;
-        nx_log("ProcessDList PARE after send_dl #%u (%u ms)", n, ms);
+        nx_log("ProcessDList PARE after send_dl #%u (%u ms)", n, pass1_us / 1000u);
         return;
     }
 
+    if (jfgnx_interp_begin_second_pass(pass1_us, interpolating)) {
+        // One or more VIs may have queued a present during pass 1. Show the
+        // latest now; claim skips every queued update it covered so the
+        // in-between and the real frame are not swapped in the same vblank.
+        if (jfgnx_claim_screen_update()) {
+            update_screen();
+        }
+        const auto pass2_start = Clock::now();
+        jfgnx_rt64ex_restore_state();
+        sp_status_reg = 0x0203;
+        ProcessDList();
+        jfgnx_interp_end_second_pass();
+        const uint32_t pass2_us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - pass2_start).count());
+        jfgnx_pass2_us.store(pass2_us, std::memory_order_relaxed);
+        jfgnx_interp_pass2_done(pass2_us);
+
+        if (g_pare.load()) {
+            valid_ = false;
+            nx_log("ProcessDList PARE after send_dl #%u pass2 (%u ms)", n, pass2_us / 1000u);
+            return;
+        }
+    } else {
+        jfgnx_pass2_us.store(0, std::memory_order_relaxed);
+    }
+
+    const uint32_t ms = pass1_us / 1000u;
     const int level = static_cast<int>(rdram_s16(rdram_, jfg::ADDR_currentLevel));
     const unsigned origin = vi_origin_reg();
     static int last_level = 0x7fff;
@@ -352,7 +482,11 @@ void GLideN64Context::send_dl(const OSTask *task) {
     // First 8, every 60th, each level change, or a DL slow enough to feed the
     // Rare watchdog (~183 ms / 11 retraces).
     if (should_log_count(n) || level_changed || ms >= 50) {
-        nx_log("send_dl #%u ProcessDList %u ms level=%d VI_ORIGIN=0x%08x", n, ms, level, origin);
+        nx_log("send_dl #%u ProcessDList %u ms p1=%u p2=%u cmds=%u over=%u interpolating=%d "
+               "level=%d VI_ORIGIN=0x%08x",
+               n, ms, pass1_us, jfgnx_pass2_us.load(std::memory_order_relaxed), cmds,
+               jfgnx_interp_last_over.load(std::memory_order_relaxed), nx::interpolating() ? 1 : 0,
+               level, origin);
     }
 }
 
@@ -371,10 +505,66 @@ void GLideN64Context::update_screen() {
 
     {
         static auto last = std::chrono::steady_clock::now();
+        static uint32_t last_dl = 0;
+        static uint32_t last_us = 0;
+        static uint32_t last_holds = 0;
+        static uint32_t last_waits = 0;
+        static uint32_t last_drops = 0;
+        static uint32_t last_overs = 0;
+        static uint32_t last_blits = 0;
+        static uint32_t last_auxc = 0;
+        static uint32_t last_auxd = 0;
         const auto now = std::chrono::steady_clock::now();
         if (n == 1 || now - last >= std::chrono::seconds(2)) {
+            const uint32_t elapsed_ms = static_cast<uint32_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
+            const uint32_t dl = g_send_dl_count.load(std::memory_order_relaxed);
+            const uint32_t holds = jfgnx_interp_holds.load(std::memory_order_relaxed);
+            const uint32_t waits = jfgnx_interp_waits.load(std::memory_order_relaxed);
+            const uint32_t drops = jfgnx_interp_dropped.load(std::memory_order_relaxed);
+            const uint32_t overs = jfgnx_interp_overs.load(std::memory_order_relaxed);
+            const uint32_t blits = jfgnx_interp_copy_blits.load(std::memory_order_relaxed);
+            const uint32_t auxc = jfgnx_aux_creates.load(std::memory_order_relaxed);
+            const uint32_t auxd = jfgnx_aux_destroys.load(std::memory_order_relaxed);
+            const uint32_t dl_d = dl - last_dl;
+            const uint32_t us_d = n - last_us;
+            const uint32_t ticks_s = elapsed_ms >= 1000u ? per_sec(dl_d, elapsed_ms) : 0u;
+            const uint32_t screens_s = elapsed_ms >= 1000u ? per_sec(us_d, elapsed_ms) : 0u;
+            const uint32_t gap_total = g_dl_gap_total_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t gap_count = g_dl_gap_count.exchange(0, std::memory_order_relaxed);
+            const uint32_t gap_max = g_dl_gap_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t scr_total = g_scr_total_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t scr_count = g_scr_count.exchange(0, std::memory_order_relaxed);
+            const uint32_t scr_max = g_scr_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t gap_avg = gap_count ? gap_total / gap_count : 0;
+            const uint32_t scr_avg = scr_count ? scr_total / scr_count : 0;
+            const uint32_t scr_s = elapsed_ms >= 1000u ? per_sec(scr_count, elapsed_ms) : 0u;
+            const uint32_t ib = g_ib_presents.exchange(0, std::memory_order_relaxed);
+            const uint32_t cap = g_cap_skips.exchange(0, std::memory_order_relaxed);
+            const uint32_t a1 = g_allowed1.exchange(0, std::memory_order_relaxed);
+            const uint32_t a2 = g_allowed2.exchange(0, std::memory_order_relaxed);
+            nx_log("gfx heartbeat send_dl=%u (%u/s) update_screen=%u (%u/s) interpolating=%d "
+                   "p1=%u p2=%u cmds=%u over=%u hold+=%u wait+=%u drop+=%u overs+=%u blits+=%u "
+                   "auxc+=%u auxd+=%u dlgapavg=%u dlgapmax=%u scravg=%u scrmax=%u "
+                   "scr/s=%u ib+=%u cap+=%u a1+=%u a2+=%u",
+                   dl, ticks_s, n, screens_s,
+                   nx::interpolating() ? 1 : 0, jfgnx_pass1_us.load(std::memory_order_relaxed),
+                   jfgnx_pass2_us.load(std::memory_order_relaxed),
+                   g_last_dl_cmds.load(std::memory_order_relaxed),
+                   jfgnx_interp_last_over.load(std::memory_order_relaxed), holds - last_holds,
+                   waits - last_waits, drops - last_drops, overs - last_overs, blits - last_blits,
+                   auxc - last_auxc, auxd - last_auxd, gap_avg, gap_max, scr_avg, scr_max,
+                   scr_s, ib, cap, a1, a2);
             last = now;
-            nx_log("gfx heartbeat send_dl=%u update_screen=%u", g_send_dl_count.load(), n);
+            last_dl = dl;
+            last_us = n;
+            last_holds = holds;
+            last_waits = waits;
+            last_drops = drops;
+            last_overs = overs;
+            last_blits = blits;
+            last_auxc = auxc;
+            last_auxd = auxd;
         }
     }
 
@@ -391,7 +581,50 @@ void GLideN64Context::update_screen() {
                n, level, origin, width, status, hstart, vstart, xscale, yscale);
     }
 
-    UpdateScreen();
+    const uint32_t dl = g_send_dl_count.load(std::memory_order_relaxed);
+    if (dl != presents_dl_index_) {
+        presents_dl_index_ = dl;
+        presents_this_dl_ = 0;
+    }
+
+    // JFG starts frame N+2 in the buffer still on screen and relies on the RDP
+    // freeze (not emulated) to hold it back, so re-presenting that buffer would
+    // show N+2 before N+1: back-and-forth jitter in motion. Keep the image on
+    // screen instead; the VI moves to the other buffer next. Bounded so a
+    // single-buffered scene still refreshes.
+    if (jfgnx_interp_present_in_between(origin)) {
+        timed_update_screen();
+        jfgnx_interp_present_done();
+        held_presents_ = 0;
+        presented_origin_ = origin;
+        presents_this_dl_++;
+        g_ib_presents.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (origin == presented_origin_ && held_presents_ < MAX_HELD_PRESENTS &&
+        jfgnx_front_buffer_redrawn(origin)) {
+        held_presents_++;
+        jfgnx_interp_holds.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    // Goemon's overlay counts VidExt swaps. After this tick's real picture (and
+    // the in-between, if pass 2 kept it) leftover VIs would swap the same image
+    // and pin the counter at 60 even when the extra picture was dropped.
+    const uint32_t allowed =
+        (nx::interpolating() && jfgnx_pass2_us.load(std::memory_order_relaxed) != 0) ? 2u : 1u;
+    if (allowed >= 2u) {
+        g_allowed2.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        g_allowed1.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (presents_this_dl_ >= allowed) {
+        g_cap_skips.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    held_presents_ = 0;
+    presented_origin_ = origin;
+    timed_update_screen();
+    presents_this_dl_++;
 }
 
 void GLideN64Context::shutdown() {
@@ -409,7 +642,7 @@ void GLideN64Context::shutdown() {
 }
 
 uint32_t GLideN64Context::get_display_framerate() const {
-    return 30;
+    return 60;
 }
 
 float GLideN64Context::get_resolution_scale() const {

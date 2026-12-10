@@ -22,17 +22,25 @@ constexpr const char *SETTINGS_PATH = NX_SETTINGS_PATH;
 constexpr int COUNT = static_cast<int>(nx::Setting::Count);
 constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 
-// Order follows nx::Setting. No frame_rate, music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
+// Order follows nx::Setting. No music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
      "4:3 is the original framing, with black bars. 16:9 gameplay fills 1280x720 with extra world "
      "at the sides (no stretch); title and menus stay 4:3; HUD stays in the centre.",
      1, {"16:9", "4:3"}, 0, 0, 0, true},
-    {"Display", "resolution", "Resolution",
-     "Internal resolution. 2x is lighter on the console, 3x fills the height of the 720p screen.", 0,
-     {"2x (640x480)", "3x (960x720)"}, 0, 0, 0, true},
+    {"Display", "native_res", "Resolution",
+     "Internal resolution. 1x is native N64 (320x240), the lightest option for heavy scenes. 2x is "
+     "the default. 3x fills the height of the 720p screen. Applies after Restart.",
+     1, {"1x (320x240)", "2x (640x480)", "3x (960x720)"}, 0, 0, 0, true},
+    {"Display", "frame_rate", "Frame Rate",
+     "60 interpolates an extra picture between the original 30 game ticks. 30 is the original rate, "
+     "one picture per tick. Applies immediately. Heavy scenes drop the extra picture instead of hitching.",
+     1, {"30", "60"}},
     {"Overlays", "show_fps", "Show FPS",
-     "Presents per second (screen swaps), not game ticks, in the top left.", 0, OFF_ON},
+     "Presents per second (screen swaps), not game ticks, in the top left. At Frame Rate 60, also "
+     "shows pass 1 and pass 2 times (pass 2 at 0 means the extra picture was dropped) and last-second "
+     "hold / wait / drop counts for the interpolated present.",
+     0, OFF_ON},
     {"Audio", "master_volume", "Master Volume", "Volume of everything the game plays.", 100, {}, 0, 100, 5,
      false, "%"},
     {"Performance", "clock_profile", "Clock Profile",
@@ -40,6 +48,29 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      "official 768 MHz GPU profile. Horizon OC and CPU Boost are not applied in this build — use sys-clk "
      "1785/768/1600 if Docked GPU does not stick.",
      1, {"Console Default", "Docked GPU in Handheld", "Horizon OC Docked Clocks", "CPU Boost (Horizon OC)"}},
+    {"Graphics", "vsync", "Vertical Sync",
+     "Wait for the display before swapping. Off can raise presents when a frame is already late, with tearing. "
+     "Applies after Restart.",
+     1, OFF_ON, 0, 0, 0, true},
+    {"Graphics", "copy_aux", "8-bit Shadows",
+     "On keeps soft shadows at native 8-bit (less fill). Off draws them at the internal resolution (sharper, "
+     "heavier). Applies after Restart.",
+     1, OFF_ON, 0, 0, 0, true},
+    {"Graphics", "backgrounds", "2D Backgrounds",
+     "One piece is the faster GLideN64 path. Stripped is the desktop default. Applies after Restart.",
+     0, {"One piece", "Stripped"}, 0, 0, 0, true},
+    {"Graphics", "dither", "Dither",
+     "Off skips quantize and blue-noise on RDRAM images. On is the desktop default. Applies after Restart.",
+     0, OFF_ON, 0, 0, 0, true},
+    {"Graphics", "clipping", "Software Clip",
+     "Off skips GLideN64's CPU triangle clip path. On can cost in busy scenes. Applies after Restart.",
+     0, OFF_ON, 0, 0, 0, true},
+    {"Graphics", "legacy_blend", "Legacy Blend",
+     "On uses the cheaper blender on Mesa. Off compiles more accurate blend shaders. Applies after Restart.",
+     1, OFF_ON, 0, 0, 0, true},
+    {"Graphics", "ignore_bg_filter", "Ignore BG Filter",
+     "On skips texture filtering on background tiles. Applies after Restart.",
+     1, OFF_ON, 0, 0, 0, true},
     {"Controls", "rumble", "Rumble", "Rumble strength.", 25, {}, 0, 100, 5, false, "%"},
     {"Controls", "dual_stick", "Dual Stick",
      "On: left stick runs relative to the camera; right stick orbits, and aims while ZL is held. Off: the "
@@ -91,6 +122,10 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      {"Small", "Medium", "Large"}},
 };
 static_assert(sizeof(SETTINGS) / sizeof(SETTINGS[0]) == static_cast<size_t>(COUNT));
+static_assert(static_cast<int>(nx::Setting::Resolution) + 1 == static_cast<int>(nx::Setting::FrameRate));
+static_assert(static_cast<int>(nx::Setting::FrameRate) + 1 == static_cast<int>(nx::Setting::ShowFps));
+static_assert(static_cast<int>(nx::Setting::ClockProfile) + 1 == static_cast<int>(nx::Setting::VerticalSync));
+static_assert(static_cast<int>(nx::Setting::IgnoreBgFilter) + 1 == static_cast<int>(nx::Setting::Rumble));
 static_assert(static_cast<int>(nx::Setting::Rumble) + 1 == static_cast<int>(nx::Setting::DualStick));
 static_assert(static_cast<int>(nx::Setting::AimSpeed) + 1 == static_cast<int>(nx::Setting::MenuTheme));
 
@@ -176,6 +211,8 @@ void nx::load() {
     nx::bindings::reset();
     bool found = false;
     bool saw_map = false;
+    bool saw_native_res = false;
+    int legacy_resolution = -1;
     int face_buttons = 0;
     if (FILE *file = std::fopen(SETTINGS_PATH, "r")) {
         found = true;
@@ -194,7 +231,14 @@ void nx::load() {
             for (int i = 0; i < COUNT; i++) {
                 if (std::strcmp(key, SETTINGS[i].key) == 0) {
                     set(static_cast<Setting>(i), static_cast<int>(std::clamp(value, -1000L, 1000L)));
+                    if (i == static_cast<int>(Setting::Resolution)) {
+                        saw_native_res = true;
+                    }
                 }
+            }
+            // Pre-1x files: resolution 0 = 2x, 1 = 3x. native_res 0/1/2 = 1x/2x/3x.
+            if (std::strcmp(key, "resolution") == 0) {
+                legacy_resolution = static_cast<int>(value);
             }
             if (std::strcmp(key, "face_buttons") == 0) {
                 face_buttons = static_cast<int>(value);
@@ -216,6 +260,9 @@ void nx::load() {
             }
         }
         std::fclose(file);
+    }
+    if (!saw_native_res && legacy_resolution >= 0) {
+        set(Setting::Resolution, legacy_resolution + 1);
     }
     if (!saw_map && face_buttons != 0) {
         using nx::bindings::Button;

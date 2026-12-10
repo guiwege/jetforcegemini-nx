@@ -7,19 +7,50 @@
 #   Texture cache cap 8000 (matches __nx_nv_transfermem_size = 32 MiB)
 #   atomicops.h: POSIX semaphore under __SWITCH__
 #   RSP.h: RSP_SegmentToPhysicalEx (512 MiB RDRAM, no 8 MiB / 24-bit mask);
-#          implementation in switch/gliden64_jfg.cpp (no RT64EX_On*)
+#          implementation in switch/gliden64_jfg.cpp (no 8 MiB mask)
 #   F3D.cpp: unmasked gSPSegment (F3DJFG uses F3D_MoveWord)
 #   GBI.cpp: after F3DJFG_Init() install 1-Gfx no-op 0x64; JFGNX_OnMicrocode
 #            PARE-stops if CRC/type is not F3DJFG 0xbde9d1fb
 #   DisplayWindow: reapplyAspect() recreates the drawer after AspectRatio
 #          changes; isAdjustScreen() also requires jfgnx_gliden_adjust_screen()
 #          (jfg_widescreen_active) so a title frame with AR=3 skips the 4:3 hack
+#   FrameBuffer: interpCopy saves the real color before pass 2; interpSwapColor
+#          ping-pongs slot 0 (no 4 extra blits); 2 extra FBO slots kept in the
+#          struct (slot 1 unused). FullSync/SETCIMG skip copyAux+removeAux when
+#          ctDisable+fbInfoDisabled (keep 1× shadow FBOs); aux create/destroy
+#          counters
+#   ColorBufferToRDRAM: early-return ctDisable before _prepareCopy
+#   gDP.cpp: FullSync does not destroy aux when the RDRAM copy is a no-op
+#   gSP.cpp: RT64EX_OnDmaMatrix after RSP_LoadMatrix / before copy-or-multiply;
+#            OnVertices on gSPDMAVertex (10×n); OnDecision on cull/branch;
+#            OnDmaOffsets on gSPSetDMAOffsets (current bone buffer)
+#   RSP.cpp: RT64EX_OnCommand / OnProcessDList
+#   GraphicsDrawer: _maxYKnown so pass 2 does not walk every triangle for height
 #
-# Excluded (Goemon interpolation / 16:9 / RT64EX):
-#   FrameBuffer/DepthBuffer 4/3, GraphicsDrawer interp/AdjustRect,
-#   gSP.cpp/gDP.cpp/RSP.cpp RT64EX_*, F3DEX2 unmask (JFG does not use F3DEX2),
-#   RT64EX_Init on F3DEX/F3DEX2, texcache CI-BG promotion, hits/misses accessors.
-
+# Excluded (Goemon 16:9 / gEX MATRIXGROUP / CI-BG):
+#   DepthBuffer 4/3, GraphicsDrawer AdjustRect, gSP gSPMatrix/viewport/projection,
+#   gDP scissor, F3DEX2 unmask, RT64EX_Init on F3DEX/F3DEX2, texcache CI-BG
+#   promotion, hits/misses accessors, WidenMainColorTexture / WidePresent.
+#
+diff --git a/src/BufferCopy/ColorBufferToRDRAM.cpp b/src/BufferCopy/ColorBufferToRDRAM.cpp
+index 66c8f62e..30473751 100644
+--- a/src/BufferCopy/ColorBufferToRDRAM.cpp
++++ b/src/BufferCopy/ColorBufferToRDRAM.cpp
+@@ -235,12 +235,12 @@ void ColorBufferToRDRAM::_copy(u32 _startAddress, u32 _endAddress, bool _sync)
+ 
+ void ColorBufferToRDRAM::copyToRDRAM(u32 _address, bool _sync)
+ {
++	if (config.frameBufferEmulation.copyToRDRAM == Config::CopyToRDRAM::ctDisable && config.frameBufferEmulation.fbInfoDisabled != 0)
++		return;
+ 	if (!isMemoryWritable(RDRAM + _address, gDP.colorImage.width << gDP.colorImage.size >> 1))
+ 		return;
+ 	if (!_prepareCopy(_address))
+ 		return;
+-	if (config.frameBufferEmulation.copyToRDRAM == Config::CopyToRDRAM::ctDisable && config.frameBufferEmulation.fbInfoDisabled != 0)
+-		return;
+ 
+ 	const u32 numBytes = (m_pCurFrameBuffer->m_width*m_pCurFrameBuffer->m_height) << m_pCurFrameBuffer->m_size >> 1;
+ 	_copy(m_pCurFrameBuffer->m_startAddress, m_pCurFrameBuffer->m_startAddress + numBytes, _sync);
 diff --git a/src/Combiner.cpp b/src/Combiner.cpp
 index c7858372..0e13c338 100644
 --- a/src/Combiner.cpp
@@ -108,6 +139,167 @@ index a1cf83d4..9b70fd67 100644
  	bool isResizeWindow() const { return m_bResizeWindow; }
  
  	GraphicsDrawer & getDrawer() { return m_drawer; }
+diff --git a/src/FrameBuffer.cpp b/src/FrameBuffer.cpp
+index 9d6ba513..e62f360e 100644
+--- a/src/FrameBuffer.cpp
++++ b/src/FrameBuffer.cpp
+@@ -1,6 +1,9 @@
+ #include <assert.h>
+ #include <math.h>
+ #include <algorithm>
++#include <atomic>
++#include <utility>
++#include <cstdint>
+ #include <vector>
+ #include "FrameBuffer.h"
+ #include "DepthBuffer.h"
+@@ -31,6 +34,15 @@
+ using namespace std;
+ using namespace graphics;
+ 
++extern std::atomic<uint32_t> jfgnx_aux_creates;
++extern std::atomic<uint32_t> jfgnx_aux_destroys;
++
++static bool copyToRdramIsNoOp()
++{
++	return config.frameBufferEmulation.copyToRDRAM == Config::ctDisable &&
++		config.frameBufferEmulation.fbInfoDisabled != 0;
++}
++
+ FrameBuffer::FrameBuffer()
+ 	: m_copyFBO(ObjectHandle::defaultFramebuffer)
+ 	, m_ColorBufferFBO(0)
+@@ -39,6 +51,8 @@ FrameBuffer::FrameBuffer()
+ 	m_pTexture = textureCache().addFrameBufferTexture(config.video.multisampling != 0 ?
+ 		textureTarget::TEXTURE_2D_MULTISAMPLE : textureTarget::TEXTURE_2D);
+ 	m_FBO = gfxContext.createFramebuffer();
++	m_interpFBO[0] = ObjectHandle::defaultFramebuffer;
++	m_interpFBO[1] = ObjectHandle::defaultFramebuffer;
+ 
+ 	if (config.frameBufferEmulation.copyDepthToMainDepthBuffer != 0)
+ 		m_depthFBO = gfxContext.createFramebuffer();
+@@ -46,12 +60,21 @@ FrameBuffer::FrameBuffer()
+ 
+ FrameBuffer::~FrameBuffer()
+ {
++	// m_scale is 0 until init(); skip ctor-only leftovers.
++	if (m_scale != 0.0f && isAuxiliary())
++		jfgnx_aux_destroys.fetch_add(1, std::memory_order_relaxed);
++
+ 	gfxContext.deleteFramebuffer(m_FBO);
+ 	gfxContext.deleteFramebuffer(m_depthFBO);
+ 	gfxContext.deleteFramebuffer(m_resolveFBO);
+ 	gfxContext.deleteFramebuffer(m_SubFBO);
+ 	if (m_copyFBO != ObjectHandle::defaultFramebuffer)
+ 		gfxContext.deleteFramebuffer(m_copyFBO);
++	for (u32 i = 0; i < 2; ++i) {
++		if (m_interpFBO[i] != ObjectHandle::defaultFramebuffer)
++			gfxContext.deleteFramebuffer(m_interpFBO[i]);
++		textureCache().removeFrameBufferTexture(m_pInterpTexture[i]);
++	}
+ 
+ 	textureCache().removeFrameBufferTexture(m_pTexture);
+ 	textureCache().removeFrameBufferTexture(m_pDepthTexture);
+@@ -162,6 +185,8 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
+ 	} else {
+ 		m_scale = std::max(dwnd().getScaleX(), 1.0f);
+ 	}
++	if (isAuxiliary())
++		jfgnx_aux_creates.fetch_add(1, std::memory_order_relaxed);
+ 	m_cfb = _cfb;
+ 	m_cleared = false;
+ 	m_fingerprint = false;
+@@ -436,6 +461,62 @@ void FrameBuffer::_initCopyTexture()
+ 		m_pFrameBufferCopyTexture->frameBufferTexture = CachedTexture::fbMultiSample;
+ }
+ 
++void FrameBuffer::interpCopy(u32 _slot, bool _save)
++{
++	if (m_pTexture == nullptr || _slot > 1)
++		return;
++	if (m_pInterpTexture[_slot] == nullptr) {
++		m_interpFBO[_slot] = gfxContext.createFramebuffer();
++		m_pInterpTexture[_slot] = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
++		_initTexture(static_cast<u16>(m_width), VI_GetMaxBufferHeight(static_cast<u16>(m_width)),
++					 m_pTexture->format, m_pTexture->size, m_pInterpTexture[_slot]);
++		_setAndAttachTexture(m_interpFBO[_slot], m_pInterpTexture[_slot], 0, false);
++	}
++
++	Context::BlitFramebuffersParams blitParams;
++	blitParams.readBuffer = _save ? m_FBO : m_interpFBO[_slot];
++	blitParams.drawBuffer = _save ? m_interpFBO[_slot] : m_FBO;
++	blitParams.srcX0 = 0;
++	blitParams.srcY0 = 0;
++	blitParams.srcX1 = m_pTexture->width;
++	blitParams.srcY1 = m_pTexture->height;
++	blitParams.dstX0 = 0;
++	blitParams.dstY0 = 0;
++	blitParams.dstX1 = m_pTexture->width;
++	blitParams.dstY1 = m_pTexture->height;
++	blitParams.mask = blitMask::COLOR_BUFFER;
++	blitParams.filter = textureParameters::FILTER_NEAREST;
++	gfxContext.blitFramebuffers(blitParams);
++
++	gfxContext.bindFramebuffer(bufferTarget::READ_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
++	frameBufferList().setCurrentDrawBuffer();
++}
++
++void FrameBuffer::interpSwapColor(u32 _slot)
++{
++	if (m_pTexture == nullptr || _slot > 1 || m_pInterpTexture[_slot] == nullptr)
++		return;
++
++	std::swap(m_pTexture, m_pInterpTexture[_slot]);
++
++	// Reattach only. _setAndAttachTexture also init2DTexture, which would wipe pixels.
++	Context::FrameBufferRenderTarget bufTarget;
++	bufTarget.bufferTarget = bufferTarget::FRAMEBUFFER;
++	bufTarget.attachment = bufferAttachment::COLOR_ATTACHMENT0;
++	bufTarget.textureTarget = textureTarget::TEXTURE_2D;
++
++	bufTarget.bufferHandle = m_FBO;
++	bufTarget.textureHandle = m_pTexture->name;
++	gfxContext.addFrameBufferRenderTarget(bufTarget);
++
++	bufTarget.bufferHandle = m_interpFBO[_slot];
++	bufTarget.textureHandle = m_pInterpTexture[_slot]->name;
++	gfxContext.addFrameBufferRenderTarget(bufTarget);
++
++	gfxContext.bindFramebuffer(bufferTarget::READ_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
++	frameBufferList().setCurrentDrawBuffer();
++}
++
+ CachedTexture * FrameBuffer::_copyFrameBufferTexture()
+ {
+ 	if (m_copied)
+@@ -787,7 +868,7 @@ void FrameBufferList::saveBuffer(u32 _address, u16 _format, u16 _size, u16 _widt
+ 	if (m_pCurrent != nullptr &&
+ 		config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
+ 		(config.generalEmulation.hacks & hack_Snap) == 0) {
+-		if (m_pCurrent->isAuxiliary()) {
++		if (m_pCurrent->isAuxiliary() && !copyToRdramIsNoOp()) {
+ 			FrameBuffer_CopyToRDRAM(m_pCurrent->m_startAddress, true);
+ 			removeBuffer(m_pCurrent->m_startAddress);
+ 		}
+diff --git a/src/FrameBuffer.h b/src/FrameBuffer.h
+index 6e06dae4..cc986588 100644
+--- a/src/FrameBuffer.h
++++ b/src/FrameBuffer.h
+@@ -90,6 +90,14 @@ struct FrameBuffer
+ 	graphics::ObjectHandle m_copyFBO;
+ 	CachedTexture * m_pFrameBufferCopyTexture = nullptr;
+ 
++	// Frame interpolation (switch/gliden64_rt64ex.cpp): slot 0 is the twin color
++	// texture. interpCopy blits the real image before pass 2 (claim may present
++	// it). interpSwapColor reattaches that texture instead of further blits.
++	void interpCopy(u32 _slot, bool _save);
++	void interpSwapColor(u32 _slot);
++	graphics::ObjectHandle m_interpFBO[2];
++	CachedTexture * m_pInterpTexture[2] = {nullptr, nullptr};
++
+ 	std::vector<u8> m_RdramCopy;
+ 
+ private:
 diff --git a/src/GBI.cpp b/src/GBI.cpp
 index 04236122..ffcfd927 100644
 --- a/src/GBI.cpp
@@ -182,11 +374,85 @@ index ff828ca8..513c31d1 100644
  		//---------------------------------------------------------
  		// Semaphore (POSIX, Linux)
  		//---------------------------------------------------------
+diff --git a/src/GraphicsDrawer.cpp b/src/GraphicsDrawer.cpp
+index 9f7796ff..9cb261c4 100644
+--- a/src/GraphicsDrawer.cpp
++++ b/src/GraphicsDrawer.cpp
+@@ -846,6 +846,19 @@ void GraphicsDrawer::_prepareDrawTriangle(DrawingState _drawingState)
+ 	m_modifyVertices = 0;
+ }
+ 
++// renderTriangles walks every triangle on the CPU only to find how far down the frame buffer was drawn
++// (setBufferChanged grows the buffer's height with it) and, with a software depth copy, to rasterise depth. A main
++// buffer's height is clamped to the VI height and never shrinks, so once it is there the walk changes nothing.
++bool GraphicsDrawer::_maxYKnown() const
++{
++	if (!g_jfgnxSkipKnownMaxY)
++		return false;
++	if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender && gDP.otherMode.depthUpdate != 0)
++		return false;
++	const FrameBuffer * pCurrent = frameBufferList().getCurrent();
++	return pCurrent != nullptr && pCurrent->m_isMainBuffer && pCurrent->m_height >= VI.height;
++}
++
+ bool GraphicsDrawer::_canDraw() const
+ {
+ 	return config.frameBufferEmulation.enable == 0 || frameBufferList().getCurrent() != nullptr;
+@@ -877,7 +890,7 @@ void GraphicsDrawer::drawTriangles()
+ 			maxY = renderAndDrawTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
+ 		} else {
+ 			gfxContext.drawTriangles(triParams);
+-			maxY = renderTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num);
++			maxY = _maxYKnown() ? 0.0f : renderTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num);
+ 		}
+ 		frameBufferList().setBufferChanged(maxY);
+ 		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
+@@ -975,7 +988,7 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
+ 		}
+ 		else {
+ 			gfxContext.drawTriangles(triParams);
+-			maxY = renderTriangles(m_dmaVertices.data(), nullptr, _numVtx);
++			maxY = _maxYKnown() ? 0.0f : renderTriangles(m_dmaVertices.data(), nullptr, _numVtx);
+ 		}
+ 		frameBufferList().setBufferChanged(maxY);
+ 		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
+diff --git a/src/GraphicsDrawer.h b/src/GraphicsDrawer.h
+index 6da9424e..4b3cb8ed 100644
+--- a/src/GraphicsDrawer.h
++++ b/src/GraphicsDrawer.h
+@@ -213,6 +213,7 @@ private:
+ 	void _updateStates(DrawingState _drawingState) const;
+ 	void _prepareDrawTriangle(DrawingState _drawingState);
+ 	bool _canDraw() const;
++	bool _maxYKnown() const;
+ 	void _drawThickLine(u32 _v0, u32 _v1, float _width, u32 _flag);
+ 
+ 	void _drawOSD(const char *_pText, float _x, float & _y);
+diff --git a/src/RSP.cpp b/src/RSP.cpp
+index b66c782c..24553981 100644
+--- a/src/RSP.cpp
++++ b/src/RSP.cpp
+@@ -56,6 +56,7 @@ void _ProcessDList()
+ 			--pci;
+ 		RSP.nextCmd = _SHIFTR(*(u32*)&RDRAM[RSP.PC[pci]], 24, 8);
+ 
++		RT64EX_OnCommand(RSP.w0, RSP.w1);
+ 		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
+ 		RSP_CheckDLCounter();
+ 	}
+@@ -121,6 +122,7 @@ void RSP_ProcessDList()
+ 		RSP.infloop = false;
+ 		RSP.halt = false;
+ 	} else {
++		RT64EX_OnProcessDList();
+ 		if (*REG.VI_ORIGIN != VI.lastOrigin) {
+ 			VI_UpdateSize();
+ 			dwnd().updateScale();
 diff --git a/src/RSP.h b/src/RSP.h
-index bf3ba27e..76d10115 100644
+index bf3ba27e..207db0f4 100644
 --- a/src/RSP.h
 +++ b/src/RSP.h
-@@ -22,7 +22,10 @@ extern RSPInfo RSP;
+@@ -22,7 +22,22 @@ extern RSPInfo RSP;
  extern u32 DepthClearColor;
  extern u32 rectDepthBufferCopyFrame;
  
@@ -195,6 +461,18 @@ index bf3ba27e..76d10115 100644
 +// masked with RDRAMSize in switch/gliden64_jfg.cpp (not 0x00FFFFFF).
 +u32 RSP_SegmentToPhysicalEx(u32 segaddr);
 +#define RSP_SegmentToPhysical( segaddr ) RSP_SegmentToPhysicalEx(segaddr)
++
++// Frame interpolation (switch/gliden64_rt64ex.cpp). F3DJFG loads matrices with
++// gSPDMAMatrix, not gSPMatrix; vertices are 10-byte gSPDMAVertex.
++void RT64EX_OnDmaMatrix(u32 address, u8 index, u8 multiply, f32 mtx[4][4]);
++void RT64EX_OnDmaOffsets(u32 mtxoffset, u32 vtxoffset);
++void RT64EX_OnVertices(u32 address, u32 size);
++void RT64EX_OnCommand(u32 w0, u32 w1);
++void RT64EX_OnProcessDList();
++// A culling or branch decision taken on transformed vertices (G_CULLDL, G_BRANCH_Z/W).
++bool RT64EX_OnDecision(bool taken);
++// Skip the CPU triangle walk that only measures buffer height once the main FB is full (GraphicsDrawer.cpp).
++extern bool g_jfgnxSkipKnownMaxY;
  
  void RSP_Init();
  void RSP_ProcessDList();
@@ -228,6 +506,82 @@ index b129458f..99cb7c1e 100644
  #endif
  	u64 m_hdTexCacheSize = 0u;
  };
+diff --git a/src/gDP.cpp b/src/gDP.cpp
+index a2805c45..3ee7f2cd 100644
+--- a/src/gDP.cpp
++++ b/src/gDP.cpp
+@@ -1074,7 +1074,12 @@ void gDPFullSync()
+ 		DPC_STATUS_START_VALID = 0x400,		// Bit 10: Start valid
+ 	};
+ 
+-	if (config.frameBufferEmulation.copyAuxToRDRAM != 0) {
++	// copyAux+_prepareCopy is a no-op under ctDisable, then removeAux destroys
++	// 1× shadow FBOs that the next SETCIMG recreates. Keep them when the copy
++	// cannot reach RDRAM (ctDisable and FBInfo off).
++	if (config.frameBufferEmulation.copyAuxToRDRAM != 0 &&
++		(config.frameBufferEmulation.copyToRDRAM != Config::ctDisable ||
++		 config.frameBufferEmulation.fbInfoDisabled == 0)) {
+ 		frameBufferList().copyAux();
+ 		frameBufferList().removeAux();
+ 	}
+diff --git a/src/gSP.cpp b/src/gSP.cpp
+index ab5ada9d..0e9ea794 100644
+--- a/src/gSP.cpp
++++ b/src/gSP.cpp
+@@ -226,6 +226,9 @@ void gSPDMAMatrix( u32 matrix, u8 index, u8 multiply )
+ 		return;
+ 	}
+ 
++	// Pass 1 records; pass 2 may replace mtx with a halfway twin before copy/multiply.
++	RT64EX_OnDmaMatrix(address, index, multiply, mtx);
++
+ 	gSP.matrix.modelViewi = index;
+ 
+ 	if (multiply)
+@@ -1438,6 +1441,8 @@ void gSPDMAVertex( u32 a, u32 n, u32 v0 )
+ 	if ((address + 10 * n) > RDRAMSize)
+ 		return;
+ 
++	RT64EX_OnVertices(address, 10 * n);
++
+ 	SPVertex * spVtx = dwnd().getDrawer().getVertexPtr(0);
+ 	u32 i = gSPLoadDMAVertexData<VEC_OPT>(address, spVtx, v0, v0, n);
+ 	if (i < n + v0)
+@@ -1752,7 +1757,7 @@ void gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
+ 
+ 	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
+ 	const u32 zTest = u32((v.z / v.w) * 1023.0f);
+-	if (zTest > 0x03FF || zTest <= zval)
++	if (RT64EX_OnDecision(zTest > 0x03FF || zTest <= zval))
+ 		RSP.PC[RSP.PCi] = address;
+ 
+ 	DebugMsg(DEBUG_NORMAL, "gSPBranchLessZ( 0x%08X, %i, %i );\n", branchdl, vtx, zval );
+@@ -1769,7 +1774,7 @@ void gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
+ 	}
+ 
+ 	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
+-	if (v.w < (float)wval)
++	if (RT64EX_OnDecision(v.w < (float)wval))
+ 		RSP.PC[RSP.PCi] = address;
+ 
+ 	DebugMsg(DEBUG_NORMAL, "gSPBranchLessZ( 0x%08X, %i, %i );\n", branchdl, vtx, wval);
+@@ -1802,6 +1807,7 @@ void gSPSetDMAOffsets( u32 mtxoffset, u32 vtxoffset )
+ {
+ 	gSP.DMAOffsets.mtx = mtxoffset;
+ 	gSP.DMAOffsets.vtx = vtxoffset;
++	RT64EX_OnDmaOffsets(mtxoffset, vtxoffset);
+ 
+ 	DebugMsg(DEBUG_NORMAL, "gSPSetDMAOffsets( 0x%08X, 0x%08X );\n", mtxoffset, vtxoffset );
+ }
+@@ -1907,7 +1913,7 @@ bool gSPCullVertices( u32 v0, u32 vn )
+ 
+ void gSPCullDisplayList( u32 v0, u32 vn )
+ {
+-	if (gSPCullVertices( v0, vn )) {
++	if (RT64EX_OnDecision(gSPCullVertices( v0, vn ))) {
+ 		if (RSP.PCi > 0)
+ 			RSP.PCi--;
+ 		else {
 diff --git a/src/uCodes/F3D.cpp b/src/uCodes/F3D.cpp
 index bc6bbffc..43682075 100644
 --- a/src/uCodes/F3D.cpp

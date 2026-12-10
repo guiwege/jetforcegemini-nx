@@ -1,7 +1,7 @@
 // Horizon stand-in for lib/rt64 JFG patches. TUs jfg_frame_rate / jfg_visuals /
 // jfg_options / jfg_cpu_layer / jfg_interpolation / jfg_shadow_interp include
 // jfg_rt64.h. GLideN64Context bumps rt64_jfg_screen_updates / screen_fb on
-// update_screen; tag helpers are no-ops (no RT64 interpolation this phase).
+// update_screen. Matrix/bone tags live in switch/gliden64_rt64ex.cpp.
 
 #include "jfg_rt64.h"
 
@@ -39,18 +39,6 @@ uint32_t rt64_jfg_matrix_check(const uint8_t* rdram, uint32_t address) {
         hash = (hash ^ rdram[(address + i) & 0x00FFFFFFu]) * 16777619u;
     }
     return hash;
-}
-
-void rt64_jfg_tag_matrix(uint32_t address, uint32_t id, uint32_t check, const float* model) {
-    (void)address;
-    (void)id;
-    (void)check;
-    (void)model;
-}
-
-void rt64_jfg_tag_bone_buffer(uint32_t address, uint32_t id) {
-    (void)address;
-    (void)id;
 }
 
 void rt64_jfg_shadow_batch(uint32_t start, uint32_t end, float dUls, float dUlt) {

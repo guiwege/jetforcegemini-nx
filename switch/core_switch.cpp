@@ -536,10 +536,12 @@ void jfgnx_seed_gliden64_config() {
     set_param(general, "Fullscreen", bool_param(true), false);
     set_param(general, "ScreenWidth", int_param(kScreenWidth), false);
     set_param(general, "ScreenHeight", int_param(kScreenHeight), false);
-    set_param(general, "VerticalSync", bool_param(true), false);
+    const bool vsync = nx::at_startup(nx::Setting::VerticalSync) != 0;
+    set_param(general, "VerticalSync", bool_param(vsync), false);
 
-    // 2× (640×480) or 3× (960×720). Applied at PluginStartup; changing them in
-    // NX Options needs a Restart (UseNativeResolutionFactor is not hot).
+    // 1× (320×240), 2× (640×480) or 3× (960×720). Applied at PluginStartup;
+    // changing them in NX Options needs a Restart (UseNativeResolutionFactor is
+    // not hot).
     // GLideN64 AspectRatio: 1 = force 4:3, 2 = force 16:9 (stretch), 3 = adjust 4:3.
     // Never seed 2. Boot is title, so seed 1 for both 4:3 and 16:9; AR=3 is
     // applied at runtime when jfg_widescreen_active() (permanent AR=3 stretched
@@ -564,20 +566,50 @@ void jfgnx_seed_gliden64_config() {
     set_param(gliden, "EnableCopyColorToRDRAM", int_param(kCopyColorDisable), false);
     set_param(gliden, "EnableCopyColorFromRDRAM", bool_param(false), false);
     set_param(gliden, "EnableCopyDepthToRDRAM", int_param(kCopyDepthDisable), false);
-    set_param(gliden, "EnableCopyAuxiliaryToRDRAM", bool_param(true), false);
+    const bool copy_aux = nx::at_startup(nx::Setting::CopyAux) != 0;
+    set_param(gliden, "EnableCopyAuxiliaryToRDRAM", bool_param(copy_aux), false);
 
     // Tegra through Mesa is a slow GL driver; desktop-GL defaults compile a
-    // blender shader per cycle.
-    set_param(gliden, "EnableLegacyBlending", bool_param(true), false);
+    // blender shader per cycle. NX Options → Graphics can turn Legacy Blend off.
+    const bool legacy_blend = nx::at_startup(nx::Setting::LegacyBlend) != 0;
+    set_param(gliden, "EnableLegacyBlending", bool_param(legacy_blend), false);
     set_param(gliden, "EnableHybridFilter", bool_param(false), false);
     set_param(gliden, "EnableInaccurateTextureCoordinates", bool_param(true), false);
     set_param(gliden, "EnableFragmentDepthWrite", bool_param(false), false);
+
+    // LoadConfig keys (Passo 4). Defaults match the Tegra seed; Graphics rows
+    // override. Goemon's EnableDitheringQuantization is a no-op — GetParam reads
+    // DitheringQuantization. Clipping: seed both spellings. copyAux On keeps
+    // 8-bit shadows at m_scale=1.
+    const int backgrounds = nx::at_startup(nx::Setting::Backgrounds);
+    const bool dither = nx::at_startup(nx::Setting::Dither) != 0;
+    const bool ignore_bg = nx::at_startup(nx::Setting::IgnoreBgFilter) != 0;
+    const bool clip = nx::at_startup(nx::Setting::Clipping) != 0;
+    set_param(gliden, "BackgroundsMode", int_param(backgrounds), false);
+    set_param(gliden, "DitheringQuantization", bool_param(dither), false);
+    set_param(gliden, "RDRAMImageDitheringMode", int_param(dither ? 3 : 0), false);
+    set_param(gliden, "txFilterIgnoreBG", bool_param(ignore_bg), false);
+    set_param(gliden, "EnableClipping", bool_param(clip), false);
+    set_param(gliden, "enableClipping", bool_param(clip), false);
     nx_log("GLideN64 seed [JET FORCE GEMINI] CopyColorToRDRAM=%d CopyColorFromRDRAM=%d "
            "CopyAuxToRDRAM=%d CopyDepthToRDRAM=%d ThreadedVideo=0 AspectRatio=1 nxAR=%s "
-           "nativeRes=%d VerticalSync=1 LegacyBlend=1 HybridFilter=0 InaccurateTex=1",
+           "nativeRes=%d VerticalSync=%d LegacyBlend=%d HybridFilter=0 InaccurateTex=1 "
+           "BG=%d DitherQ=%d RdramDither=%d txIgnoreBG=%d EnableClipping=%d enableClipping=%d",
            nx_ConfigGetParamInt(gliden, "EnableCopyColorToRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyColorFromRDRAM"),
            nx_ConfigGetParamBool(gliden, "EnableCopyAuxiliaryToRDRAM"),
            nx_ConfigGetParamInt(gliden, "EnableCopyDepthToRDRAM"),
-           wide ? "16:9" : "4:3", native_res);
+           wide ? "16:9" : "4:3", native_res, vsync ? 1 : 0, legacy_blend ? 1 : 0,
+           nx_ConfigGetParamInt(gliden, "BackgroundsMode"),
+           nx_ConfigGetParamBool(gliden, "DitheringQuantization"),
+           nx_ConfigGetParamInt(gliden, "RDRAMImageDitheringMode"),
+           nx_ConfigGetParamBool(gliden, "txFilterIgnoreBG"),
+           nx_ConfigGetParamBool(gliden, "EnableClipping"),
+           nx_ConfigGetParamBool(gliden, "enableClipping"));
+}
+
+int jfgnx_gliden64_map_int(const char *name) {
+    m64p_handle gliden = nullptr;
+    nx_ConfigOpenSection("Video-GLideN64", &gliden);
+    return nx_ConfigGetParamInt(gliden, name);
 }
