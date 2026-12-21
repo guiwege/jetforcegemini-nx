@@ -20,6 +20,10 @@
 // jfgnx_interp_begin_second_pass can still accept this DL (Frame Rate 60,
 // hold_until expired, a previous twin list). Frame Rate 30 also skips the
 // matrix maps. Tags rt64_jfg_tag_matrix / bone_buffer stay on every frame.
+//
+// rcpFast3d types 3/4/5 (clone / refract / blur) are extra DLs of the same
+// tick. They draw without swapping matrix maps, updating camera_prev, or
+// running pass 2 — otherwise they poison twins and drop the in-between.
 
 #include <algorithm>
 #include <atomic>
@@ -59,6 +63,14 @@ std::atomic<uint32_t> jfgnx_interp_copy_blits{0};
 // should stay ~0 once FullSync/SETCIMG stop destroy+recreate under ctDisable.
 std::atomic<uint32_t> jfgnx_aux_creates{0};
 std::atomic<uint32_t> jfgnx_aux_destroys{0};
+// rcpFast3d(start, end, type): 0 = main DL, 3/4/5 = clone / refract / blur.
+std::atomic<uint32_t> jfgnx_rcp_type{0};
+// Pass-2 refusals in the heartbeat window (begin_second_pass / side-task skip).
+std::atomic<uint32_t> jfgnx_p2_skip_jumped{0};
+std::atomic<uint32_t> jfgnx_p2_skip_hold{0};
+std::atomic<uint32_t> jfgnx_p2_skip_twins{0};
+std::atomic<uint32_t> jfgnx_p2_skip_side{0};
+std::atomic<uint32_t> jfgnx_p2_skip_work{0};
 
 // Diagnostics only: number of compiled combiners, so the heartbeat can show
 // how many new shader programs a window needed (compile stutter vs fill).
@@ -242,6 +254,9 @@ FrameBuffer *saved_buffer = nullptr;
 // pass 1, so those frames still pay save_state/CRC/FNV and then drop pass 2.
 bool collect_maps = false;
 bool pass2_work = false;
+bool side_task_active = false;
+bool side_saved_collect = false;
+bool side_saved_work = false;
 
 struct InBetween {
 	FrameBuffer *buffer;
@@ -685,6 +700,44 @@ extern "C" u32 jfgnx_take_dl_command_count() {
 	return n;
 }
 
+extern "C" void jfgnx_note_rcp_type(u32 type) {
+	jfgnx_rcp_type.store(type, std::memory_order_release);
+}
+
+extern "C" u32 jfgnx_last_rcp_type() {
+	return jfgnx_rcp_type.load(std::memory_order_acquire);
+}
+
+extern "C" bool jfgnx_rcp_is_side_task() {
+	const u32 type = jfgnx_last_rcp_type();
+	return type == 3 || type == 4 || type == 5;
+}
+
+extern "C" void jfgnx_interp_begin_side_task() {
+	if (side_task_active) {
+		return;
+	}
+	side_saved_collect = collect_maps;
+	side_saved_work = pass2_work;
+	collect_maps = false;
+	pass2_work = false;
+	g_dlCommandCount = 0;
+	side_task_active = true;
+}
+
+extern "C" void jfgnx_interp_end_side_task() {
+	if (!side_task_active) {
+		return;
+	}
+	collect_maps = side_saved_collect;
+	pass2_work = side_saved_work;
+	side_task_active = false;
+}
+
+extern "C" void jfgnx_interp_note_side_skip() {
+	jfgnx_p2_skip_side.fetch_add(1, std::memory_order_relaxed);
+}
+
 extern "C" void jfgnx_interp_frame_begin(bool wanted) {
 	frames_begun++;
 	command_hash = kFnvOffset;
@@ -752,13 +805,26 @@ extern "C" bool jfgnx_interp_begin_second_pass(u32 first_pass_us, bool wanted) {
 			hold_until = frames_begun + kHysteresisFrames;
 		last_over = frames_begun;
 	}
-	if (!wanted || jumped || over)
+	if (!wanted) {
 		return false;
-	if (hold_active())
+	}
+	if (jumped) {
+		jfgnx_p2_skip_jumped.fetch_add(1, std::memory_order_relaxed);
 		return false;
-	if (matrices_previous.empty() || buffer == nullptr || config.video.multisampling != 0)
+	}
+	if (over) {
 		return false;
+	}
+	if (hold_active()) {
+		jfgnx_p2_skip_hold.fetch_add(1, std::memory_order_relaxed);
+		return false;
+	}
+	if (matrices_previous.empty() || buffer == nullptr || config.video.multisampling != 0) {
+		jfgnx_p2_skip_twins.fetch_add(1, std::memory_order_relaxed);
+		return false;
+	}
 	if (!pass2_work) {
+		jfgnx_p2_skip_work.fetch_add(1, std::memory_order_relaxed);
 		static bool logged_skip = false;
 		if (!logged_skip) {
 			logged_skip = true;

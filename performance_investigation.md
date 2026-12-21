@@ -1541,3 +1541,41 @@ Nenhuma janela com `scr/s` ≤ 16 nem > 32. Título (level 0, n=9): `scr/s` 29�
 | Gate FR30 | **fechado** (~30, não 15) | feito |
 
 P0 hardware fechado sem Album/handheld/Show FPS off: Switch crashou no último nxlink. P1 usa `coremask=0x7` (VI/Timer → core 0, nunca core 3). FR30 não precisa de segundo gate.
+
+### 2026-12-21 09:52 — clone/refract/blur fora do interpolador
+
+Data: 2026-12-21. Ficheiros: [`switch/gliden64_rt64ex.cpp`](switch/gliden64_rt64ex.cpp), [`switch/renderer/gliden64_context.cpp`](switch/renderer/gliden64_context.cpp), [`switch/renderer/gliden64_context.hpp`](switch/renderer/gliden64_context.hpp), [`host/jfg/jfg_engine_wrappers.cpp`](host/jfg/jfg_engine_wrappers.cpp). **Não** tocados: True 60 / `jfg::g.frame_rate`, CMake, seed GLideN64, hold/claim/enqueue, pass2 sticky (só o zero no `else` de `begin_second_pass` da DL **principal**).
+
+Sessão de referência: [`logs/nxlink-20261220-222317.log`](logs/nxlink-20261220-222317.log). Título/349 a `scr/s=60` com `p2≠0`. Level 37 com `rcpFast3d type=3`: `send_dl/s≈60`, `p2=0`, `over=0`, `ib+=0`, `a2+=0`, `scr/s=30`. O orçamento de 15 ms **não** disparava. Cada `send_dl` chamava `jfgnx_interp_frame_begin` (swap de mapas) e `begin_second_pass` (actualiza `camera_prev`); a DL clone (`cmds=174`) envenenava os twins e recusava o pass 2 da DL principal.
+
+#### O que mudou
+
+| Sítio | Alteração |
+|---|---|
+| `JFG_WRAP(rcpFast3d)` | `jfgnx_note_rcp_type(type)` antes de `orig` (game thread; `parsed.wait()` garante que o gfx lê o mesmo tipo) |
+| `send_dl` | tipos **3/4/5**: `ProcessDList` uma vez, sem `interp_frame_begin` / `save_state` / pass 2 / `camera_prev`; **não** põe `jfgnx_pass2_us=0` |
+| `jfgnx_interp_begin_side_task` | `collect_maps=false`, `pass2_work=false` durante a DL lateral, restaurados depois, para não appendar matrizes/CRC da clone em `matrices_current` |
+| `update_screen` | DL lateral **não** zera `presents_this_dl_`; partilha o orçamento `allowed` da DL principal (sticky `pass2_us`) |
+| `begin_second_pass` | conta recusas: `p2j+=` jumped, `p2h+=` hold, `p2t+=` twins/MSAA/buffer, `p2w+=` `!pass2_work`. `overs+=` continua a ser o budget |
+| heartbeat | `rcp=` (último tipo), `side+=`, `p2j+=`, `p2h+=`, `p2t+=`, `p2w+=`. `send_dl` throttled ganha `rcp=` |
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 354 053 bytes**, 2026-12-21 09:52, sha256 `14447b46…9142`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. Aviso ODR `InitiateGFX` igual. Só os três TUs + relink LTO.
+
+#### Hardware (pendente)
+
+Protocolo: title override, FR60, VSync off, sys-clk **1785/768/1600**, 2×, Show FPS on, aquecer, **level 37 com clone ≥10 s**, título e 349 de controlo.
+
+| Campo | Antes (22:23, hub 37 + clone) | Esperado |
+|---|---|---|
+| `rcp=` / `side+=` | (não existia; log `rcpFast3d type=3`) | `side+=` ~30/s (≈60/2 s); `rcp=3` nas janelas com clone |
+| `p2` / `p2max` | 0 na clone; a2=0 | `p2≠0` na DL principal; `p2max` ~1.5–2.5 ms |
+| `scr/s` | 30 | **56–60** |
+| `ib+=` / `a2+=` | 0 / 0 | `a2` dominante, `ib` ~60/2 s |
+| `p2j+=` | — | ~0 em idle estável; cortes de câmara reais ainda recusam |
+| título / 349 | `scr/s` 60, `p2≠0` | sem regressão (`side+=0`) |
+
+Clone visível e estável (o efeito em si pode continuar a 30 Hz). True 60 (`g.frame_rate=1`) **não** entra neste NRO.
+
+Leitura se o A/B falhar: `p2j` alto → ainda é corte de câmara na DL principal, não a clone; `p2t` alto → twins vazios; `side+=0` com `scr/s=30` → o tipo não chegou ao gfx thread.

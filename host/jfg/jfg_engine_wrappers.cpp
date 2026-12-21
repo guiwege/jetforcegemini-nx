@@ -9,7 +9,11 @@
 #include "jfg_hooks.h"
 
 #ifdef __SWITCH__
+#include <atomic>
+
 #include "nx_log.hpp"
+
+extern "C" void jfgnx_note_rcp_type(uint32_t type);
 #endif
 
 extern "C" int jfg_overlay_is_loaded(uint32_t ram); // jfg_glue.cpp
@@ -35,6 +39,9 @@ JFG_WRAP(rcpFast3d) {
     }
 #endif
     if (skip) { ctx->r2 = 0; return; }
+#ifdef __SWITCH__
+    jfgnx_note_rcp_type(type);
+#endif
     rcpFast3d_orig(rdram, ctx);
 }
 
