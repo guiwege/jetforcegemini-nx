@@ -678,11 +678,23 @@ extern "C" uint32_t jfg_frame_sync(uint8_t* rdram_, uint32_t frames) {
     {
         static const bool pacing = std::getenv("JFG_DEBUG_PACING") != nullptr;
         const auto now = std::chrono::steady_clock::now();
-        if (pacing && g_pace_tick_start != decltype(g_pace_tick_start){}) {
-            std::fprintf(stderr, "[pace] work %.1f ms sync %.1f ms frames %u delta %u counter %u\n",
-                std::chrono::duration<double, std::milli>(g_pace_sync_start - g_pace_tick_start).count(),
-                std::chrono::duration<double, std::milli>(now - g_pace_sync_start).count(), frames,
-                rd8(0x800FECAC), rd8(0x800FECAB));
+        if (g_pace_tick_start != decltype(g_pace_tick_start){}) {
+            const auto work_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                g_pace_sync_start - g_pace_tick_start).count();
+            const auto sync_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                now - g_pace_sync_start).count();
+            if (pacing) {
+                std::fprintf(stderr, "[pace] work %.1f ms sync %.1f ms frames %u delta %u counter %u\n",
+                    work_us / 1000.0, sync_us / 1000.0, frames,
+                    rd8(0x800FECAC), rd8(0x800FECAB));
+            }
+#ifdef __SWITCH__
+            if (work_us + sync_us > 50000) {
+                const unsigned work = work_us > 0 ? static_cast<unsigned>(work_us) : 0u;
+                const unsigned sync = sync_us > 0 ? static_cast<unsigned>(sync_us) : 0u;
+                nx_log("slow tick work=%u us sync=%u us frames=%u", work, sync, frames);
+            }
+#endif
         }
         g_pace_tick_start = now;
     }

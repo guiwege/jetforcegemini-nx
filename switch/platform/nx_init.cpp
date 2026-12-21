@@ -2,6 +2,8 @@
 #include "nx_log.hpp"
 #include "perf.hpp"
 
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -15,6 +17,7 @@ namespace {
 
 bool g_inited = false;
 u64 g_heap_size_at_init = 0;
+std::atomic<uint64_t> g_core_mask{0};
 
 const char *applet_type_name(AppletType t) {
     switch (t) {
@@ -63,6 +66,14 @@ bool is_application_mode() {
     return t == AppletType_Application || t == AppletType_SystemApplication;
 }
 
+void set_core_mask(uint64_t mask) {
+    g_core_mask.store(mask, std::memory_order_release);
+}
+
+uint64_t core_mask() {
+    return g_core_mask.load(std::memory_order_acquire);
+}
+
 void platform_init() {
     if (g_inited) {
         return;
@@ -104,6 +115,15 @@ void platform_init() {
     nx_log("nxlink stdout: %s", nx_log_nxlink_connected() ? "connected" : "not connected");
     nx_log("nv transfermem: %u MiB",
            static_cast<unsigned>(__nx_nv_transfermem_size / (1024u * 1024u)));
+    u64 coremask = 0;
+    svcGetInfo(&coremask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+    nx_log("coremask=0x%llx cores=%d%d%d%d",
+           static_cast<unsigned long long>(coremask),
+           static_cast<int>((coremask >> 0) & 1ull),
+           static_cast<int>((coremask >> 1) & 1ull),
+           static_cast<int>((coremask >> 2) & 1ull),
+           static_cast<int>((coremask >> 3) & 1ull));
+    set_core_mask(coremask);
     svcGetInfo(&g_heap_size_at_init, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0);
 }
 

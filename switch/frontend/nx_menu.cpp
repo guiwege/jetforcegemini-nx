@@ -16,6 +16,7 @@
 #include "nx_menu_widgets.h"
 #include "nx_pad.hpp"
 #include "nx_settings.h"
+#include "perf.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1101,6 +1102,7 @@ void draw_fps() {
     char line1[32];
     char line2[48];
     char line3[48];
+    char clocks[48];
     std::snprintf(line1, sizeof(line1), "%d FPS", fps);
     const bool interpolating = nx::interpolating();
     if (interpolating) {
@@ -1110,18 +1112,31 @@ void draw_fps() {
         std::snprintf(line3, sizeof(line3), "hold %d  wait %d  drop %d", holds_per_second,
                       waits_per_second, dropped_per_second);
     }
+    uint32_t cpu = 0;
+    uint32_t gpu = 0;
+    uint32_t emc = 0;
+    jfgnx_perf_clocks_mhz(&cpu, &gpu, &emc);
+    std::snprintf(clocks, sizeof(clocks), "cpu %u  gpu %u  emc %u", cpu, gpu, emc);
     ImDrawList *draw = ImGui::GetForegroundDrawList();
     const ImVec2 size1 = ImGui::CalcTextSize(line1);
     const ImVec2 size2 = interpolating ? ImGui::CalcTextSize(line2) : ImVec2{0.0f, 0.0f};
     const ImVec2 size3 = interpolating ? ImGui::CalcTextSize(line3) : ImVec2{0.0f, 0.0f};
-    const float width = interpolating ? std::max(size1.x, std::max(size2.x, size3.x)) : size1.x;
-    const float height = interpolating ? size1.y + size2.y + size3.y + 4.0f : size1.y;
+    const ImVec2 sizec = ImGui::CalcTextSize(clocks);
+    const float width =
+        std::max(size1.x, std::max(interpolating ? std::max(size2.x, size3.x) : 0.0f, sizec.x));
+    const float height =
+        size1.y + (interpolating ? size2.y + size3.y + 4.0f : 0.0f) + sizec.y + 2.0f;
     draw->AddRectFilled({12.0f, 12.0f}, {28.0f + width, 20.0f + height}, IM_COL32(0, 0, 0, 160), 6.0f);
-    draw->AddText({20.0f, 16.0f}, OVERLAY_TEXT, line1);
+    float y = 16.0f;
+    draw->AddText({20.0f, y}, OVERLAY_TEXT, line1);
+    y += size1.y + 2.0f;
     if (interpolating) {
-        draw->AddText({20.0f, 16.0f + size1.y + 2.0f}, OVERLAY_TEXT, line2);
-        draw->AddText({20.0f, 16.0f + size1.y + size2.y + 4.0f}, OVERLAY_TEXT, line3);
+        draw->AddText({20.0f, y}, OVERLAY_TEXT, line2);
+        y += size2.y + 2.0f;
+        draw->AddText({20.0f, y}, OVERLAY_TEXT, line3);
+        y += size3.y + 2.0f;
     }
+    draw->AddText({20.0f, y}, OVERLAY_TEXT, clocks);
 }
 
 // GLideN64 keeps its own GL state cache: everything the ImGui backend does not restore itself is

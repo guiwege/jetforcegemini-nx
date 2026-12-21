@@ -1,6 +1,8 @@
 #ifndef JFGNX_NX_INIT_H
 #define JFGNX_NX_INIT_H
 
+#include <cstdint>
+
 namespace jfgnx {
 
 // Create sdmc:/switch/jetforcegemini-nx, shaders/, and saves/, install a terminate
@@ -10,6 +12,11 @@ void platform_init();
 void platform_exit();
 
 bool is_application_mode();
+
+// InfoType_CoreMask from platform_init. Application is typically 0xF (cores
+// 0–3); Album/applet is 0x7 (0–2). 0 means not sampled yet.
+void set_core_mask(uint64_t mask);
+uint64_t core_mask();
 
 } // namespace jfgnx
 

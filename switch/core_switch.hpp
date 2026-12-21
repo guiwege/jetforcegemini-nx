@@ -1,6 +1,8 @@
 #ifndef JFGNX_CORE_SWITCH_HPP
 #define JFGNX_CORE_SWITCH_HPP
 
+#include <cstdint>
+
 // Mupen64plus "core" surface that GLideN64 looks up with dlsym(NULL, …) at
 // PluginStartup. Horizon cannot load .so files; switch/shim/dlfcn.c is weak
 // and this translation unit supplies the strong table (Config*, VidExt_*,
@@ -25,5 +27,9 @@ void jfgnx_log_effective_gliden64_config();
 
 // gfx thread: AR=1 vs AR=3 from jfg_widescreen_active(); call before ProcessDList.
 void jfgnx_sync_gliden64_aspect();
+
+// VidExt swap split (microseconds) for the gfx heartbeat: shader save, OSD/ImGui,
+// SDL_GL_SwapWindow. scravg/scrmax stays the full UpdateScreen total.
+void jfgnx_note_present_split(uint32_t shader_save_us, uint32_t osd_us, uint32_t swap_us);
 
 #endif

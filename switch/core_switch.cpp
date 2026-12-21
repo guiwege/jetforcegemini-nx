@@ -9,6 +9,8 @@
 #include "nx_menu.h"
 #include "nx_settings.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <string>
@@ -424,14 +426,21 @@ m64p_error nx_VidExt_GL_GetAttribute(m64p_GLattr attr, int *value) {
 m64p_error nx_VidExt_GL_SwapBuffers(void) {
     // HOME never reaches RomClosed, so flush new combiner shaders to
     // sdmc:/switch/jetforcegemini-nx/shaders every ~10 s.
+    using Clock = std::chrono::steady_clock;
     constexpr Uint64 kShaderSaveMs = 10000;
     static Uint64 shaders_saved_at = 0;
+    uint32_t shd_us = 0;
     const Uint64 now = SDL_GetTicks64();
     if (now - shaders_saved_at >= kShaderSaveMs) {
+        const auto t0 = Clock::now();
         jfgnx_gliden64_save_shaders();
         shaders_saved_at = now;
+        shd_us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
     }
 
+    uint32_t osd_us = 0;
+    uint32_t swap_us = 0;
     if (jfgnx_window != nullptr) {
         int width = kScreenWidth;
         int height = kScreenHeight;
@@ -440,9 +449,17 @@ m64p_error nx_VidExt_GL_SwapBuffers(void) {
             width = kScreenWidth;
             height = kScreenHeight;
         }
+        const auto t1 = Clock::now();
         jfgnx_menu_on_swap(width, height);
+        const auto t2 = Clock::now();
         SDL_GL_SwapWindow(jfgnx_window);
+        const auto t3 = Clock::now();
+        osd_us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count());
+        swap_us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count());
     }
+    jfgnx_note_present_split(shd_us, osd_us, swap_us);
     return M64ERR_SUCCESS;
 }
 

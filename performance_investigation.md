@@ -1445,3 +1445,99 @@ Teste: Frame Rate **30** + Restart, 3×, VSync off, hub 27 e luta. Esperado:
 - durante skip de cutscene/fast-forward o tick MAIN pode correr mais de 30×/s; o gate por tick não limita esse caso. Se o skip ficar limitado, acrescentar `jfg_skipping()` ao gate.
 
 Se o teste mostrar 30 estável, fechar como “FR30 cap por tick”; se mostrar 15 ou judder, reverter só o bloco do gate em `update_screen`.
+
+### 2026-12-20 21:40 — P0 hardware baseline (NRO instrumentado)
+
+Fonte: [`logs/nxlink-20261220-214031.log`](logs/nxlink-20261220-214031.log) (267 heartbeats, 5382 linhas). NRO P0 `build/switch/switch/jetforcegemini-nx.nro` (**15 354 053 bytes**, 2026-12-20 21:40, sha256 `a4d19d23…c1f4`). Pinning **não** mudou (mapa antigo: Game/SP/VI/Timer no core 1, Gfx no 2). VSync off, Dither On, Legacy Blend On, `nativeResFactor=2`, Frame Rate **60** (`interpolating=1` em todos os heartbeats). Sem hub 27: níveis **0 → 349 → 127 → 35**.
+
+`nx_options.txt` no cartão no fim da sessão: `show_fps=1`, `frame_rate=1`, `clock_profile=1` (Show FPS **on**, Profile 1). O log da sessão mede `nativeRes=2`; o ficheiro no SD pode ter sido gravado depois por outro NRO (`nxRenderer=1` / deko3d). Números abaixo vêm só do nxlink.
+
+#### Boot: Application sem core 3
+
+```
+applet type: Application (0) — title override / application (full RAM)
+memory: used 3185 MiB / total 3189 MiB
+nxlink stdout: connected
+coremask=0x7 cores=1110
+perf: handheld=0 apm_req=0x0 apm_got=0x20003 rc=0x0 cpu=1581 gpu=614 emc=1600 mhz
+```
+
+| Esperado (plano) | Medido |
+|---|---|
+| Application `coremask=0xF` (cores 0–3) | **`0x7` (cores 0–2)**, RAM completa 3189 MiB |
+| Album/applet `0x7` | **ainda não bootado** (SD log deste NRO está desligado; Album precisa de nxlink sem Hold R) |
+| Profile 1 docked = skip APM, GPU 768, CPU ~1020 | skip APM confirmado (`apm_req=0x0`); GET **cpu=1581 gpu=614 emc=1600** em **todos** os 267 heartbeats |
+| sys-clk 1785/768/1600 | **não** é o que correu; 1581/614/1600 bate com o perfil sys-clk `[05446530ACA7E000]` `docked_cpu=1581 docked_gpu=614 docked_mem=1600` |
+
+Pins com `rc=` (mapa P0, sem core 3): Game Start / SP / VI / Timer / `[Game]*` → core **1** `rc=0x0`; Gfx → core **2** `rc=0x0`. Nenhum `skipped coremask`.
+
+**P1:** o mapa A (VI+Timer → core 3) **não pode pinar** neste title override. `threads.cpp` salta o pin se o bit não estiver na mask. Não tratar `0xF` como dado. Album, se também for `0x7`, não muda isto — só confirma RAM. Variantes para P1: mapa applet (VI+Timer → core 0) mesmo em Application, **ou** tentar `svcSetThreadCoreMask` no core 3 na mesma (o GET pode ser conservador) e logar `rc`.
+
+#### Split OSD / swap (Show FPS **on**)
+
+Steady **level 349** (n=249, `cmds` ~950–1125, `p2≠0`):
+
+| Campo | min | p50 | p95 | max |
+|---|---|---|---|---|
+| `osdavg` / `osdmax` µs | 188 / 257 | **193 / 267** | 195 / 316 | 214 / 2840 |
+| `swapavg` / `swapmax` µs | 192 / 235 | **200 / 275** | 207 / 363 | 239 / 5077 |
+| `scravg` / `scrmax` µs | 648 / 745 | **659 / 796** | 667 / 919 | 699 / 5512 |
+| `scr/s` | 58 | **60** | 60 | 60 |
+| `main/s` | 29 | **30** | 30 | 30 |
+| `p1max` / `p2max` µs | 1350 / 1082 | 1600 / 1362 | 1768 / 1514 | 15967 / 1583 |
+| `dlgapavg` / `dlgapmax` µs | 30454 / 31497 | 30621 / **32084** | 30882 / 33147 | 31822 / 59618 |
+| `ib` / `a2` / `tcap` | 57 / 59 / 0 | 60 / 60 / **0** | 61 / 61 / 0 | 61 / 61 / 0 |
+
+Primeiro present: `osdmax=34401` (ImGui a arrancar) — confirma Show FPS on / menu path, não early-out.
+
+`scrmax` 16–20 ms da investigação de 9/12 **não se reproduz** no 349 com overlay ligado: p95 de `scrmax` é **0.9 ms**. O único `scrmax≥16 ms` da sessão é load no level 35 (`scrmax=17977`, `swapmax=10027`, `p1max=74159`, `dlgapmax=104919`) — parse/transição, não OSD. `shdsave` apareceu uma vez (862 µs), não explica hitch de 16 ms.
+
+**P2 2a:** com Show FPS **on**, o OSD (~0.2 ms médios) **não** é o hitch de 16–20 ms. Show FPS off continua a valer como A/B zero-código no **hub 27** (cena desta sessão não foi o hub); não mitigar ImGui neste ciclo só com este log.
+
+FR60 no 349 está saudável: `p2≠0`, `a2` dominante, `ib` ~60/2 s, `cap` 0, `scr/s` 60. Não mexer em pass2 sticky / claim / `allowed=2`.
+
+#### Clocks (GET, sem SET)
+
+| Condição | Log |
+|---|---|
+| Docked + Profile 1 | `handheld=0`; APM **não** chamado (`apm_req=0x0`, `apm_got=0x20003`, `rc=0x0`) |
+| MHz estáveis | `cpu=1581 gpu=614 emc=1600` em 267/267 heartbeats — sessão comparável para P1/P2 |
+| Handheld Profile 1 (APM `0x00010001` → GPU 768) | **não medido** |
+| sys-clk 1785/768/1600 | **não** é o perfil activo; 614 GPU é um degrau sys-clk, não docked oficial 768 |
+
+CPU 1581 (não 1020 Horizon nem 1785 recomendado) é relevante para `dlgap` CPU-bound: este baseline **já** está acima do stock docked.
+
+#### Slow tick (`work` vs `sync` > 50 ms)
+
+27 linhas. 23 com `sync>work` (espera de VI, sync p50 ~41 ms). 4 com `work≥sync`, as duas piores no load 35: `work=82016` / `90253` µs. Distingue tick de jogo vs espera de VI sem renderer novo. No 349 steady quase não há slow-tick — os 100+ ms de `dlgapmax` do **hub** de 9/12 não aparecem aqui.
+
+#### Gate FR30 — **não fechado**
+
+`interpolating=1` a sessão inteira, `tcap+=0` (esperado: o gate está inactivo a 60). O teste pendente de 23:49 continua pendente: Frame Rate **30** + Restart, 3×, VSync off, hub 27 e luta; critério `interpolating=0`, `tcap+>0`, `scr/s` ~30 (não 15, não 37).
+
+#### 2026-12-20 22:04 — FR30 + sys-clk 1785/768/1600
+
+Fonte: [`logs/nxlink-20261220-220429.log`](logs/nxlink-20261220-220429.log) (16 heartbeats, ~40 s). Mesmo NRO P0. Application, `coremask=0x7`, `handheld=0`. GET **cpu=1785 gpu=768 emc=1600** em todos os heartbeats (perfil sys-clk recomendado, distinto do 1581/614–537 da sessão 21:40). `interpolating=0` do primeiro `send_dl` ao HOME. Níveis 0 → 349 → 127 → 35. Sem hub 27 / luta.
+
+| Janela (após boot) | min | p50 | max |
+|---|---|---|---|
+| `scr/s` | 21 | **30** | **30** |
+| `main/s` | 20 | **30** | 30 |
+| `tcap+=` | 0 | 0 | 2 (total **3**) |
+
+Nenhuma janela com `scr/s` ≤ 16 nem > 32. Título (level 0, n=9): `scr/s` 29–30, `tcap+=0`, `cap+=` ~60 — o cap **por DL** (`allowed=1`) já corta o segundo present; o título manda ~1 DL/tick. Level 35 (`cmds=174`, n=4): `tcap+=` 2+1, `scr/s` 22–30 — o gate por tick **dispara** quando há VI extra, sem cair a 15.
+
+**Gate FR30 fechado:** `interpolating=0`, `tcap+>0`, `scr/s` ~30 (não 15, não 37). P2 **não** retoca o gate nem passa a origin/VI. Skip de cutscene não medido.
+
+#### O que falta para fechar o P0 hardware (sem código)
+
+| Item | Estado | Como |
+|---|---|---|
+| Application `coremask` | **0x7**, RAM 3189 MiB | feito |
+| Album `coremask` | **saltado** (Switch crashou no último nxlink) | applet Horizon é `0x7`; não desbloqueia core 3 |
+| Show FPS off | **saltado** (on já barato no 349) | P2 não mitiga OSD neste ciclo |
+| Profile 1 handheld | **saltado** | APM 768 só se P1 se medir em handheld |
+| sys-clk 1785/768/1600 | **medido** docked GET | feito nesta sessão |
+| Gate FR30 | **fechado** (~30, não 15) | feito |
+
+P0 hardware fechado sem Album/handheld/Show FPS off: Switch crashou no último nxlink. P1 usa `coremask=0x7` (VI/Timer → core 0, nunca core 3). FR30 não precisa de segundo gate.

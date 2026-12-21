@@ -7,6 +7,7 @@
 #include "librecomp/addresses.hpp"
 #include "nx_log.hpp"
 #include "nx_settings.h"
+#include "perf.hpp"
 #include "recomp.h"
 #include "ultramodern/ultramodern.hpp"
 
@@ -100,6 +101,12 @@ std::atomic<uint32_t> g_dl_gap_count{0};
 std::atomic<uint32_t> g_scr_total_us{0};
 std::atomic<uint32_t> g_scr_max_us{0};
 std::atomic<uint32_t> g_scr_count{0};
+std::atomic<uint32_t> g_osd_total_us{0};
+std::atomic<uint32_t> g_osd_max_us{0};
+std::atomic<uint32_t> g_osd_count{0};
+std::atomic<uint32_t> g_swap_total_us{0};
+std::atomic<uint32_t> g_swap_max_us{0};
+std::atomic<uint32_t> g_shd_max_us{0};
 // Worst DL in the window, not just the last one: a hidden 20-50 ms hitch
 // between heartbeats was invisible when `p1`/`p2` only showed the last DL.
 std::atomic<uint32_t> g_p1_max_us{0};
@@ -246,6 +253,15 @@ bool log_gl_strings() {
 }
 
 } // namespace
+
+void jfgnx_note_present_split(uint32_t shader_save_us, uint32_t osd_us, uint32_t swap_us) {
+    g_osd_total_us.fetch_add(osd_us, std::memory_order_relaxed);
+    g_osd_count.fetch_add(1, std::memory_order_relaxed);
+    note_max(g_osd_max_us, osd_us);
+    g_swap_total_us.fetch_add(swap_us, std::memory_order_relaxed);
+    note_max(g_swap_max_us, swap_us);
+    note_max(g_shd_max_us, shader_save_us);
+}
 
 namespace jfgnx {
 
@@ -534,6 +550,7 @@ void GLideN64Context::update_screen() {
         static uint32_t last_auxc = 0;
         static uint32_t last_auxd = 0;
         static uint32_t last_combiners = 0;
+        static uint32_t last_main = 0;
         const auto now = std::chrono::steady_clock::now();
         if (n == 1 || now - last >= std::chrono::seconds(2)) {
             const uint32_t elapsed_ms = static_cast<uint32_t>(
@@ -568,6 +585,21 @@ void GLideN64Context::update_screen() {
             const uint32_t imax = g_interp_max_us.exchange(0, std::memory_order_relaxed);
             const uint32_t cmdsmax = g_cmds_max.exchange(0, std::memory_order_relaxed);
             const uint32_t tcap = g_tick_skips.exchange(0, std::memory_order_relaxed);
+            const uint32_t osd_total = g_osd_total_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t osd_count = g_osd_count.exchange(0, std::memory_order_relaxed);
+            const uint32_t osd_max = g_osd_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t swap_total = g_swap_total_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t swap_max = g_swap_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t shdsave = g_shd_max_us.exchange(0, std::memory_order_relaxed);
+            const uint32_t osd_avg = osd_count ? osd_total / osd_count : 0;
+            const uint32_t swap_avg = osd_count ? swap_total / osd_count : 0;
+            const uint32_t main_ticks = jfgnx_main_tick_count();
+            const uint32_t main_d = main_ticks - last_main;
+            const uint32_t main_s = elapsed_ms >= 1000u ? per_sec(main_d, elapsed_ms) : 0u;
+            uint32_t cpu_mhz = 0;
+            uint32_t gpu_mhz = 0;
+            uint32_t emc_mhz = 0;
+            jfgnx_perf_clocks_mhz(&cpu_mhz, &gpu_mhz, &emc_mhz);
             const uint32_t combiners = jfgnx_gliden64_combiner_count();
             const uint32_t newc =
                 (last_combiners == 0 || combiners < last_combiners) ? 0 : combiners - last_combiners;
@@ -576,7 +608,8 @@ void GLideN64Context::update_screen() {
                    "p1=%u p2=%u cmds=%u over=%u hold+=%u wait+=%u drop+=%u overs+=%u blits+=%u "
                    "auxc+=%u auxd+=%u dlgapavg=%u dlgapmax=%u scravg=%u scrmax=%u "
                    "scr/s=%u ib+=%u cap+=%u a1+=%u a2+=%u p1max=%u p2max=%u imax=%u "
-                   "cmdsmax=%u newc+=%u tcap+=%u",
+                   "cmdsmax=%u newc+=%u tcap+=%u osdavg=%u osdmax=%u swapavg=%u swapmax=%u "
+                   "shdsave=%u cpu=%u gpu=%u emc=%u mhz main/s=%u",
                    dl, ticks_s, n, screens_s,
                    nx::interpolating() ? 1 : 0, jfgnx_pass1_us.load(std::memory_order_relaxed),
                    jfgnx_pass2_us.load(std::memory_order_relaxed),
@@ -584,10 +617,12 @@ void GLideN64Context::update_screen() {
                    jfgnx_interp_last_over.load(std::memory_order_relaxed), holds - last_holds,
                    waits - last_waits, drops - last_drops, overs - last_overs, blits - last_blits,
                    auxc - last_auxc, auxd - last_auxd, gap_avg, gap_max, scr_avg, scr_max,
-                   scr_s, ib, cap, a1, a2, p1max, p2max, imax, cmdsmax, newc, tcap);
+                   scr_s, ib, cap, a1, a2, p1max, p2max, imax, cmdsmax, newc, tcap, osd_avg,
+                   osd_max, swap_avg, swap_max, shdsave, cpu_mhz, gpu_mhz, emc_mhz, main_s);
             last = now;
             last_dl = dl;
             last_us = n;
+            last_main = main_ticks;
             last_holds = holds;
             last_waits = waits;
             last_drops = drops;

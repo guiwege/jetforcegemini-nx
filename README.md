@@ -24,9 +24,10 @@ other game assets.** You supply the original USA cart dump.
 The game plays on Switch with a valid NTSC-U dump and title override: GLideN64
 picture, Dual Stick pad (**On** by default; **Off** is the remappable 1999 NSO
 map), 48 kHz audio, and 128 KiB FlashRAM saves that match the PC VibinToast
-build. That is with **Clock Profile** 1 (Docked GPU, the default) or
-[sys-clk](https://github.com/retronx-team/sys-clk) if APM does not stick; see
-[Performance](#performance).
+build. That is with **Clock Profile** 1 (Docked GPU in handheld, the default:
+GPU 768 MHz, CPU still ~1020) or
+[sys-clk](https://github.com/retronx-team/sys-clk) **1785 / 768 / 1600** on the
+title you Hold R on; see [Performance](#performance).
 
 The game still ticks at its original **30 fps**. **Frame Rate 60** (the default)
 adds an interpolated extra picture between ticks so motion looks like 60;
@@ -144,8 +145,9 @@ Shader cache, saves, and `nx_options.txt` are created as needed.
 - **16:9 did not fill / still 4:3**: aspect ratio and resolution apply only
   after **Restart** (or HOME and relaunch). 16:9 gameplay fills 1280×720 with
   extra world at the sides; title and menus stay 4:3 with black bars.
-- **Clocks did not rise**: Clock Profile 1 may be a no-op on that firmware;
-  2 / 3 never apply clocks. Use sys-clk **1785 / 768 / 1600**
+- **Clocks did not rise**: Clock Profile 1 only asks for handheld GPU 768 MHz
+  (docked is a skip; CPU stays ~1020). 2 / 3 never apply clocks. `rc=0x0` is
+  not proof of MHz. Use sys-clk **1785 / 768 / 1600** on the Hold R title
   ([Performance](#performance)).
 - Logs: attach `jetforcegemini.log` and `jetforcegemini.prev.log` when you
   open an issue.
@@ -232,7 +234,7 @@ Aspect ratio, internal resolution, and **Graphics** apply on the next start
 | Section | What you'll find there |
 |---|---|
 | **Display** | **16:9** (default: gameplay fills 1280×720 after Restart with extra world, no stretch; title/menus stay 4:3; HUD in the centre) or **4:3** (original framing with black bars); internal resolution **1×** (320×240, native), **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated extra picture, default) or **30** (original, one picture per tick) |
-| **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times and last-second hold / wait / drop) |
+| **Overlays** | Show FPS (presents per second, not game ticks; CPU/GPU/EMC MHz; at 60 also shows pass 1 / pass 2 times and last-second hold / wait / drop) |
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
 | **Graphics** | GLideN64 seed, after Restart. Defaults: Vertical Sync **Off**; **8-bit Shadows** On (native 8-bit, less fill); **2D Backgrounds** One piece; **Dither** On; **Software Clip** Off; **Legacy Blend** On; **Ignore BG Filter** On. |
@@ -251,7 +253,8 @@ default) interpolates an extra picture between ticks so motion looks like
 60; **30** is the original rate, one picture per tick (the same as before
 this option existed). Heavy scenes drop the extra picture (overlay pass 2
 at 0) instead of hitching. The overlay FPS number is **presents** (screen
-swaps), not game ticks. Soft shadows and the CPU reticle can still step at
+swaps), not game ticks; with Show FPS on it also shows CPU/GPU/EMC MHz from
+a 2 s sample. Soft shadows and the CPU reticle can still step at
 30 in this build while the 3D scene interpolates.
 
 **16:9** (the default) after Restart fills the 1280×720 screen in **gameplay**
@@ -261,28 +264,48 @@ stay **4:3** with black bars. HUD stays in the centre 4:3, not the corners.
 
 ## Performance
 
-NX Options **Performance → Clock Profile** while the game has focus:
+NX Options **Performance → Clock Profile** while the game has focus.
+**Profile 1 is not 1785/768/1600.** It only asks Horizon for the official
+handheld GPU 768 MHz APM profile. CPU stays at Horizon stock (~1020 MHz)
+unless [sys-clk](https://github.com/retronx-team/sys-clk) raises it.
 
 | Value | Menu label | What this NRO does |
 |---|---|---|
 | 0 | Console Default | No APM. Horizon keeps its own clocks. |
-| 1 | Docked GPU in Handheld (default) | APM Docked GPU in handheld (`0x00010001`, 768 MHz). Docked already runs at docked clocks. |
-| 2 | Horizon OC Docked Clocks | **No-op.** Use sys-clk. |
-| 3 | CPU Boost (Horizon OC) | **No-op.** Use sys-clk. |
+| 1 | Docked GPU in Handheld (default) | **Handheld:** SET APM `0x00010001` (GPU 768 MHz). If that SET fails, SET `0x92220007` (GPU 460.8 MHz, RAM 1600) and retry the SET every 2 s until it sticks. **Docked:** skip (GPU is already 768; CPU stays ~1020). |
+| 2 | Horizon OC Docked Clocks | **No-op.** Undoes Profile 1's APM. Use sys-clk. |
+| 3 | CPU Boost (Horizon OC) | **No-op.** Undoes Profile 1's APM. Use sys-clk. |
 
-If profile 1's result is not `0x0`, or measured clocks do not change, **the
-in-process APM path is a no-op** on that firmware. Use
-[sys-clk](https://github.com/retronx-team/sys-clk) (or an equivalent clock
-tool):
+`rc=0x0` on the SET is Horizon accepting the APM id, not proof of MHz. The
+heartbeat (`cpu=` `gpu=` `emc=` `mhz`) and the Show FPS overlay line are
+`clkrstGetClockRate` samples (every 2 s, never `clkrstSetClockRate`). HOME /
+the overlay applet restores the APM id from before Profile 1.
 
-| Clock | Value |
-|---|---|
-| CPU | 1785 MHz |
-| GPU | 768 MHz |
-| Memory | 1600 MHz |
+CPU **1785** only comes from sys-clk (or an equivalent clock tool), not from
+this NRO. Put the profile on the **title ID of the game you Hold R on**, not
+on a made-up NRO id and not on Album / hbmenu. Title override inherits that
+game's Application id; Album / hbmenu are applets (~400 MB RAM, no core 3)
+and are the wrong place for this profile.
 
-Those are the same numbers as [Goemon64Recomp-NX](https://github.com/guiwege/goemon64recomp-nx).
-Measure on handheld; there may be headroom to run lower later.
+`sdmc:/config/sys-clk/config.ini`:
+
+```ini
+[TITLEID]
+handheld_cpu=1785
+handheld_gpu=768
+handheld_mem=1600
+docked_cpu=1785
+docked_gpu=768
+docked_mem=1600
+```
+
+Replace `TITLEID` with that game's 16-digit hex id (Tesla's sys-clk overlay
+shows the current title; [Switchbrew](https://switchbrew.org/wiki/Title_list/Games)
+lists retail ids). Those are the same numbers as
+[Goemon64Recomp-NX](https://github.com/guiwege/goemon64recomp-nx).
+sys-clk caps handheld GPU unless charging (460 MHz, or 614 on Mariko; 768
+handheld needs the official charger). Docked 768 is stock GPU. Measure with
+Show FPS on (the MHz line) or the log; there may be headroom to run lower later.
 
 If the game only runs well **standing still**, do not add more overclock
 first. `ThreadedVideo` and copy-depth are already off. Camera motion under
@@ -294,10 +317,11 @@ first. `ThreadedVideo` and copy-depth are already off. Camera motion under
   a 60 Hz game tick (animations and timers stay at 30). Heavy scenes drop that
   extra picture. Soft shadows and the CPU reticle can still update at 30.
   Show FPS counts presents; at 60 it also shows `p1` / `p2` microseconds and
-  last-second hold / wait / drop.
+  last-second hold / wait / drop, and always shows CPU/GPU/EMC MHz.
 - **NX Options → Performance → Clock Profile 2 / 3:** stored, but they do not
-  change clocks. Profile 1 may also be a no-op depending on firmware. Use
-  sys-clk as above.
+  change clocks. Profile 1 handheld is APM GPU 768 only (CPU stays ~1020);
+  docked Profile 1 does nothing. Use sys-clk **1785 / 768 / 1600** on the
+  Hold R title as above.
 - **Audio:** one Master volume. Music and SFX cannot be set apart.
 - **Controls:** pad only. There is no mouse or keyboard. Dual Stick Off is
   the 1999 NSO map (right stick = C).
@@ -318,7 +342,7 @@ non-exhaustive list):
 - [DK64Recomp-NX](https://github.com/Trinalord777/DK64Recomp-NX) — Switch homebrew pattern of a recomp game + static GLideN64 on Mesa/EGL.
 - [libnx](https://github.com/switchbrew/libnx) / [switchbrew](https://github.com/switchbrew), [devkitPro](https://devkitpro.org/), [SDL2](https://github.com/libsdl-org/SDL), and [Mesa](https://www.mesa3d.org/) (EGL/OpenGL through the Switch portlibs) — the Horizon toolchain and window/GL stack.
 - [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) — custom firmware this homebrew runs on.
-- [sys-clk](https://github.com/retronx-team/sys-clk) — overclock profiles when Clock Profile 1 does not stick. [Horizon OC](https://github.com/Horizon-OC/Horizon-OC) is the other clock tool the menu text still mentions.
+- [sys-clk](https://github.com/retronx-team/sys-clk) — overclock profiles (1785/768/1600 on the Hold R title) when Clock Profile 1 is not enough or does not stick. [Horizon OC](https://github.com/Horizon-OC/Horizon-OC) is the other clock tool the menu text still mentions.
 
 None of the above implies affiliation or endorsement. Rare, Microsoft, and
 Nintendo own the game and the hardware; see [Disclaimer](#disclaimer).

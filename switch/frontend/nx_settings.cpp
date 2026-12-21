@@ -37,16 +37,18 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      "one picture per tick. Applies immediately. Heavy scenes drop the extra picture instead of hitching.",
      1, {"30", "60"}},
     {"Overlays", "show_fps", "Show FPS",
-     "Presents per second (screen swaps), not game ticks, in the top left. At Frame Rate 60, also "
-     "shows pass 1 and pass 2 times (pass 2 at 0 means the extra picture was dropped) and last-second "
-     "hold / wait / drop counts for the interpolated present.",
+     "Presents per second (screen swaps), not game ticks, in the top left, plus CPU/GPU/EMC MHz from "
+     "a 2 s sample (no extra clock IPC per frame). At Frame Rate 60, also shows pass 1 and pass 2 "
+     "times (pass 2 at 0 means the extra picture was dropped) and last-second hold / wait / drop "
+     "counts for the interpolated present.",
      0, OFF_ON},
     {"Audio", "master_volume", "Master Volume", "Volume of everything the game plays.", 100, {}, 0, 100, 5,
      false, "%"},
     {"Performance", "clock_profile", "Clock Profile",
-     "Clocks while in the game. Console Default leaves Horizon clocks alone. Docked GPU (handheld only): the "
-     "official 768 MHz GPU profile. Horizon OC and CPU Boost are not applied in this build — use sys-clk "
-     "1785/768/1600 if Docked GPU does not stick.",
+     "Clocks while the game has focus. Console Default leaves Horizon clocks alone. Docked GPU "
+     "(handheld) requests APM 0x00010001 (GPU 768 MHz) and retries if the SET fails; it does not "
+     "raise CPU (~1020 MHz stock). Docked Profile 1 is a skip — GPU is already 768, not CPU 1785. "
+     "Horizon OC and CPU Boost are no-ops; use sys-clk 1785/768/1600 on the title you Hold R on.",
      1, {"Console Default", "Docked GPU in Handheld", "Horizon OC Docked Clocks", "CPU Boost (Horizon OC)"}},
     {"Graphics", "vsync", "Vertical Sync",
      "Wait for the display before swapping. Off can raise presents when a frame is already late, with tearing. "
