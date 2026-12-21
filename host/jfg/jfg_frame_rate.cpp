@@ -1,5 +1,5 @@
-// Jet Force Gemini port: frame pacing - 60 fps, the squad system at the game's own 30, getting back from 20 to 30 fps
-// after a hitch, the cutscene skip's fast-forward and the FPS counter.
+// Jet Force Gemini port: frame pacing - 60 fps, the squad system at the game's own 30, keeping the 30 Hz VI wait
+// after a hitch (gVideoDeltaTime=2), the cutscene skip's fast-forward and the FPS counter.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -675,6 +675,10 @@ extern "C" int jfg_vi_skip(uint8_t* rdram_, recomp_context* ctx) {
 extern "C" uint32_t jfg_frame_sync(uint8_t* rdram_, uint32_t frames) {
     g_rdram = rdram_;
     g_game_ticks++;
+#ifdef __SWITCH__
+    unsigned slow_work = 0, slow_sync = 0;
+    bool slow_tick = false;
+#endif
     {
         static const bool pacing = std::getenv("JFG_DEBUG_PACING") != nullptr;
         const auto now = std::chrono::steady_clock::now();
@@ -690,54 +694,33 @@ extern "C" uint32_t jfg_frame_sync(uint8_t* rdram_, uint32_t frames) {
             }
 #ifdef __SWITCH__
             if (work_us + sync_us > 50000) {
-                const unsigned work = work_us > 0 ? static_cast<unsigned>(work_us) : 0u;
-                const unsigned sync = sync_us > 0 ? static_cast<unsigned>(sync_us) : 0u;
-                nx_log("slow tick work=%u us sync=%u us frames=%u", work, sync, frames);
+                slow_work = work_us > 0 ? static_cast<unsigned>(work_us) : 0u;
+                slow_sync = sync_us > 0 ? static_cast<unsigned>(sync_us) : 0u;
+                slow_tick = true;
             }
 #endif
         }
         g_pace_tick_start = now;
     }
     {
-        // Getting back to 30 fps after a hitch. viFrameSync (src/gameVi.c) drops the game to 20 fps (3 video frames a
-        // tick, gVideoDeltaTime) as soon as one tick takes 3 retraces, and only returns to 30 after 30 ticks in a row
-        // that took fewer. Under the recompilation's timing the 20 fps state locks itself in: the ticks alternate
-        // between 2 and 4 retraces (the scheduler holds back each frame's "done" until 2 retraces have passed), so
-        // every second tick counts as slow and the run of 30 never comes - one long frame (a texture pack being
-        // loaded, the window losing focus) left the game at 20 fps for good. Measured with JFG_DEBUG_PACING and a slowed
-        // VI clock: at 20 fps the ticks went 70 / 230 ms of work forever; set back to 30 fps, the same scene held it.
-        // So after a while at 20 fps the game is put back to 30 fps; if a tick is slow again it drops straight back by
-        // itself (one slightly long frame), and the next try waits twice as long (up to about half a minute).
+        // Rare's viFrameSync (src/gameVi.c) sets gVideoDeltaTime to 3 as soon as one tick takes 3 retraces, then waits
+        // that many retraces every tick. Stock recovery wants 30 consecutive ticks that took fewer than 3; waiting for
+        // 3 always produces 3, so 20 fps locks in. Measured with JFG_DEBUG_PACING: at 20 fps work was 70/230 ms
+        // forever; the same scene held 30 once delta was forced back. Switch: 12-14 ms work while still waiting ~37 ms.
+        // Clamp on this tick (after the wait, so $v0 still reports the hitch's real frames) so the next tick waits 2.
         constexpr uint32_t ADDR_gVideoDeltaTime = 0x800FECAC, ADDR_gVideoDeltaCounter = 0x800FECAB;
-        static int ticks_at_20 = 0, wait_ticks = 45, held_ticks = 0;
-        static bool trying = false;
         static const bool log = std::getenv("JFG_DEBUG_PACING") != nullptr;
-        const uint8_t delta = rd8(ADDR_gVideoDeltaTime);
-        static int level_seen = -1;
-        const int level_now = (int16_t)rd16(ADDR_currentLevel);
-        if (level_now != level_seen) { level_seen = level_now; wait_ticks = 45; } // a new area: start trying early again
-        if (g.skipping || rd32(ADDR_runInOneFrame) != 0 || (delta != 2 && delta != 3)) {
-            ticks_at_20 = 0; trying = false;
+        if (!g.skipping && rd32(ADDR_runInOneFrame) == 0 && rd8(ADDR_gVideoDeltaTime) == 3) {
+            wr8(ADDR_gVideoDeltaTime, 2);
+            wr8(ADDR_gVideoDeltaCounter, 0);
+            if (log) std::fprintf(stderr, "[pace] clamp gVideoDeltaTime 3 -> 2\n");
         }
-        else if (delta == 3) {
-            if (trying) { // dropped again while trying: the game really needs 20 fps here for now
-                trying = false;
-                wait_ticks = std::min(wait_ticks * 2, 600);
-                if (log) std::fprintf(stderr, "[pace] back to 20 fps after %d ticks; next try in %d ticks\n", held_ticks, wait_ticks);
-            }
-            // Switched right after one of the long ticks (counter 0), the next tick is a short one and 30 fps starts
-            // cleanly; switched before a long one, it drops back at once.
-            if (++ticks_at_20 >= wait_ticks && rd8(ADDR_gVideoDeltaCounter) == 0) {
-                ticks_at_20 = 0; trying = true; held_ticks = 0;
-                wr8(ADDR_gVideoDeltaTime, 2);
-                wr8(ADDR_gVideoDeltaCounter, 0);
-                if (log) std::fprintf(stderr, "[pace] trying 30 fps again\n");
-            }
+#ifdef __SWITCH__
+        if (slow_tick) {
+            nx_log("slow tick work=%u us sync=%u us frames=%u delta=%u counter=%u",
+                slow_work, slow_sync, frames, rd8(ADDR_gVideoDeltaTime), rd8(ADDR_gVideoDeltaCounter));
         }
-        else { // 30 fps
-            ticks_at_20 = 0;
-            if (trying && ++held_ticks >= 30) { trying = false; wait_ticks = 45; if (log) std::fprintf(stderr, "[pace] 30 fps holds\n"); }
-        }
+#endif
     }
     {
         static auto fps_t0 = std::chrono::steady_clock::now();

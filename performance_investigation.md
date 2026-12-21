@@ -1579,3 +1579,47 @@ Protocolo: title override, FR60, VSync off, sys-clk **1785/768/1600**, 2×, Show
 Clone visível e estável (o efeito em si pode continuar a 30 Hz). True 60 (`g.frame_rate=1`) **não** entra neste NRO.
 
 Leitura se o A/B falhar: `p2j` alto → ainda é corte de câmara na DL principal, não a clone; `p2t` alto → twins vazios; `side+=0` com `scr/s=30` → o tipo não chegou ao gfx thread.
+
+### 2026-12-21 15:25 — clamp imediato de `gVideoDeltaTime` (lock 20 fps)
+
+O ~20 fps depois de load/auto-save **não** era GPU, clone, interpolação, áudio nem clocks. `viFrameSync` punha `gVideoDeltaTime=3` e cada tick seguinte esperava 3 retraces (~50 ms) mesmo com work de 12–14 ms. O port só escrevia 2 após 45 ticks (~2,3 s), com backoff a duplicar se houvesse outro hitch.
+
+[`host/jfg/jfg_frame_rate.cpp`](host/jfg/jfg_frame_rate.cpp) `jfg_frame_sync`: quando `gVideoDeltaTime==3` (fora de skip / `runInOneFrame`), escreve **2** e zera `gVideoDeltaCounter` **no mesmo tick**. Sem atraso de 45 nem backoff. `$v0` do hitch continua a ser `frames` reais (3–6). `slow tick` passa a logar `delta=` e `counter=`. **Não** tocados: True 60, clone isolation, present cap, clocks, pins, deko3d.
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 354 053 bytes**, 2026-12-21 15:25, sha256 `5112edc3…af6a`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. Incremental: `jfg_frame_rate.o` + LTO. Aviso ODR `InitiateGFX` igual.
+
+#### Hardware A/B — level 37
+
+Protocolo: title override, VSync off, sys-clk **1785/768/1600**, 2×, FR60 (`interpolating=1`). Níveis 0 → 349 → 127 → **37**.
+
+| | Antes [`nxlink-20261221-150424.log`](logs/nxlink-20261221-150424.log) | Depois [`nxlink-20261221-152600.log`](logs/nxlink-20261221-152600.log) |
+|---|---|---|
+| GET | `cpu=1785 gpu=768 emc=1600` | igual |
+| Título idle | `main/s` 29–30, `scr/s` 60, sem `slow tick` | igual |
+| 349 | `main/s` 29–30, `scr/s` 58–60 | `main/s=30`, `scr/s=58` |
+| Entrada 37 | work-bound `work` 57–91 ms, `frames` 4–6 | work-bound `work` 81 ms, `frames=5`, **`delta=2`** |
+| Auto-save 37 | `work=57907` `frames=4` | `work=53178` `frames=4` **`delta=2 counter=0`** |
+| Lock VI | **13×** `work≈13 ms sync≈37 ms frames=3`; hb `main/s=21 scr/s=22` | **0** wait-bound; nenhum `main/s=21` |
+| Hub 37 (após 1.º hb) | 1 janela a 21, depois 29–30 (~48 s) | **só** 29–30 em ~44 s (`n=22`) |
+
+Antes (lock):
+
+```
+slow tick work=13574 us sync=36429 us frames=3
+… 12 iguais …
+gfx heartbeat … scr/s=22 … main/s=21
+```
+
+Depois (hitch único, tick seguinte a 30):
+
+```
+slow tick work=81443 us sync=1862 us frames=5 delta=2 counter=0
+slow tick work=53178 us sync=13551 us frames=4 delta=2 counter=0   // auto save arrived
+gfx heartbeat … scr/s=29 … main/s=30
+```
+
+Sessão extra no NRO 15:17 (clamp sem `delta=` no log): [`nxlink-20261221-151751.log`](logs/nxlink-20261221-151751.log), hub 37 ~5,5 min, `main/s` só 29–30 depois do load, 0 wait-bound.
+
+**Fechado:** o comboio `main/s=21` desapareceu. Hitches de um frame (1.ª DL / auto-save) ficam; não são o modo 20 fps.
