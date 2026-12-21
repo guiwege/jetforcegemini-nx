@@ -1602,7 +1602,7 @@ Protocolo: title override, VSync off, sys-clk **1785/768/1600**, 2×, FR60 (`int
 | Entrada 37 | work-bound `work` 57–91 ms, `frames` 4–6 | work-bound `work` 81 ms, `frames=5`, **`delta=2`** |
 | Auto-save 37 | `work=57907` `frames=4` | `work=53178` `frames=4` **`delta=2 counter=0`** |
 | Lock VI | **13×** `work≈13 ms sync≈37 ms frames=3`; hb `main/s=21 scr/s=22` | **0** wait-bound; nenhum `main/s=21` |
-| Hub 37 (após 1.º hb) | 1 janela a 21, depois 29–30 (~48 s) | **só** 29–30 em ~44 s (`n=22`) |
+| Hub 37 (após 1.º hb) | 1 janela a 21, depois 29–30 (~48 s) | **só** 29–30 em ~3,3 min (`n=99`) |
 
 Antes (lock):
 
@@ -1623,3 +1623,83 @@ gfx heartbeat … scr/s=29 … main/s=30
 Sessão extra no NRO 15:17 (clamp sem `delta=` no log): [`nxlink-20261221-151751.log`](logs/nxlink-20261221-151751.log), hub 37 ~5,5 min, `main/s` só 29–30 depois do load, 0 wait-bound.
 
 **Fechado:** o comboio `main/s=21` desapareceu. Hitches de um frame (1.ª DL / auto-save) ficam; não são o modo 20 fps.
+
+### 2026-12-21 15:47 — tremido 60 Hz (olho vs captura Switch)
+
+Depois do reset de `presents_this_dl_` no `send_dl` principal, o overlay passou a **59 FPS** e o hub clone (`rcp=3`, `scr/s=60`, `ib+=60`) ficou com **tremido constante**. A captura do OS Switch (`…15402800-….mp4`, **30 fps**, overlay 59) está lisa; o vídeo de telemóvel (`WhatsApp Video 2026-12-21 at 15.42.59.mp4`, ~24 fps) e o olho vêem o shake. A captura a 30 fps faseia-se com um dos dois presents por tick e **nunca grava o par**.
+
+Causa: o par in-between/real não era um caminho 0.5→1.0. (1) Entre pass 1 e pass 2, `jfgnx_claim_screen_update` apresentava o FBO **real** antes do in-between (1.0→0.5→1.0). (2) A câmara usava `lerp_elements`; os ossos `lerp_decomposed` — o in-between saía do caminho do frame real, pior em strafe. (3) Se `wait_for_other_buffer`, o VI caía no real **antes** do ib.
+
+#### O que mudou
+
+| Sítio | Alteração |
+|---|---|
+| `gliden64_rt64ex.cpp` câmara | `lerp_model` (mesmo TRS que os modelos); fallback `lerp_elements` só se a decomposição falhar |
+| `send_dl` | já **não** chama `jfgnx_claim_screen_update` / `update_screen` entre as passes. VIs na fila apresentam **depois** do pass 2 (ib, depois real) |
+| `jfgnx_interp_hold_until_in_between` | se o ib existe mas o origin ainda é o buffer a desenhar, **hold** (teto `MAX_HELD_PRESENTS`) em vez de mostrar o real primeiro |
+| present cap / clone reset | intocado (o cap a 2 presents por tick no clone continua) |
+
+VSync off e True 60 **não** entram neste NRO.
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 354 053 bytes**, 2026-12-21 15:47, sha256 `7204e9ca…7a76`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. Incremental: `gliden64_rt64ex.o` + `gliden64_context.o` + LTO. Aviso ODR `InitiateGFX` igual.
+
+#### Hardware (pendente)
+
+Mesma cena do shake (level 37, strafe, overlay 59). O olho / telemóvel é a verdade; **não** usar a captura 30 fps do OS para validar. Heartbeat: `scr/s` ainda ~60, `ib+=` ~60/2 s; `hold+=` / `wait+=` podem subir. Overlay pode continuar a 59 — o alvo é o par ib→real **monótono**, não baixar o FPS.
+
+### 2026-12-21 15:51 — flicker de menus + claim depois do pass 2
+
+O NRO 15:47 **não** tirou o tremido e **regrediu menus** (flicker). Heartbeat 15:48: `hold+=0 wait+=0`, `scr/s=60 ib+=60` — o hold nunca disparou. Sem claim, os dois presents (ib + real) saíam no **mesmo** refresh (VSync off): flicker de UI e o mesmo par que o olho vê no jogo.
+
+O claim **entre** as passes mostrava o real (pose N) e o VI seguinte o ib (N-0.5): ordem 1.0→0.5. Claim **depois** do pass 2, com o ib pronto: ib agora, VIs na fila skip, VI seguinte = real. Espaçamento de um present por intervalo (menus) e ordem 0.5→1.0 (tremido).
+
+#### O que mudou
+
+| Sítio | Alteração |
+|---|---|
+| `send_dl` | `jfgnx_claim_screen_update` **depois** de `end_second_pass`, não entre as passes e não omitido |
+| `jfgnx_interp_hold_until_in_between` | **removido** (não disparava; flicker não vinha daí) |
+| câmara `lerp_model` | mantido |
+| present cap / clone reset | intocado |
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 354 053 bytes**, 2026-12-21 15:51, sha256 `3df9d2e2…26e3`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. Incremental: mesmos dois TUs + LTO. Aviso ODR `InitiateGFX` igual.
+
+#### Hardware (pendente)
+
+1. **Menus** (título / pause): sem flicker do NRO 15:47.
+2. **Hub 37 strafe**: olho / telemóvel, não captura 30 fps. Overlay pode ficar 59.
+3. Heartbeat: `scr/s` ~60, `ib+=` ~60/2 s; `hold+=` não é o sinal deste passo.
+
+### 2026-12-21 16:01 — flicker na abertura / idle; in-between desligado
+
+NRO 15:51: flicker **na abertura** (Vikki salta entre duas poses do loop) e **no hub com câmara parada** (idle). Vídeos telemóvel `WhatsApp Video 2026-12-21 at 15.58.02.mp4` / `15.59.00.mp4`. Overlay 59, `ib+=60`. A captura 30 fps do OS continuava lisa porque só via um dos dois.
+
+O par 60 Hz **não** é um 0.5→1.0: na abertura e no idle as duas imagens são poses distintas (N vs outra chave), não um meio-termo. `lerp_model` na câmara agravou (view/projection não é TRS; round-trip do quat mexe a imagem mesmo parada). Claim depois do pass 2 mostrou esse ib cedo demais.
+
+Não há correção de interpolação segura neste passo. A imagem que o utilizador já validou é a captura 30 fps do tick **real**. Pass 2 / present de in-between ficam **desligados** (`kPresentInBetween=false`) até o par ser monótono.
+
+#### O que mudou
+
+| Sítio | Alteração |
+|---|---|
+| `send_dl` | `interpolating && kPresentInBetween` com `kPresentInBetween=false`: sem `interp_frame_begin` maps, sem pass 2, sem claim de ib |
+| câmara | `lerp_elements` de novo (view não é TRS) |
+| claim | outra vez **entre** as passes (morto enquanto `kPresentInBetween` é false) |
+| present cap / clone reset | intocado |
+
+Overlay esperado ~30 (`p2=0`, `ib+=0`, `scr/s` ~30). Menu FR60 continua `interpolating=1` no heartbeat, mas não desenha o segundo quadro.
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 349 957 bytes**, 2026-12-21 16:01, sha256 `d8e205a6…ab15`), staged em `sdmc-staging/switch/jetforcegemini-nx/`. Incremental: mesmos dois TUs + LTO. Aviso ODR `InitiateGFX` igual.
+
+#### Hardware (pendente)
+
+1. Abertura / título: sem flicker de Vikki.
+2. Hub 37 idle, câmara parada: sem flicker.
+3. Strafe: 30 fps nativo (como a captura Switch), **não** o hop de ib-only nem o par 60 Hz.
+4. Heartbeat: `p2=0 ib+=0 scr/s` ~30, `interpolating=1` se FR60 no menu.

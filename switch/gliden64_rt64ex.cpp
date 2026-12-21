@@ -661,6 +661,9 @@ void RT64EX_OnDmaMatrix(u32 address, u8 index, u8 multiply, f32 mtx[4][4]) {
 
 	if (now.is_camera) {
 		if (twin >= 0) {
+			// View/projection is not a rigid TRS. lerp_model's quat round-trip
+			// shifts the whole image even when the camera is still (title and
+			// idle flicker). Element-wise lerp is a no-op when before == now.
 			lerp_elements(mtx, matrices_previous[twin].m, now.m);
 			log_once_camera();
 		}

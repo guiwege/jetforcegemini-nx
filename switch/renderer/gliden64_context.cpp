@@ -39,7 +39,7 @@ extern "C" void jfgnx_interp_note_side_skip();
 // Strong definition: n64modernruntime.patch (events.cpp, Switch).
 extern "C" bool jfgnx_claim_screen_update();
 
-// Last display list's pass times in microseconds (pass 2 is 0 when the in-between
+// Last display list's pass times in microseconds (pass 2 is 0 when the in-between)
 // was dropped). The FPS overlay reads these.
 std::atomic<uint32_t> jfgnx_pass1_us{0};
 std::atomic<uint32_t> jfgnx_pass2_us{0};
@@ -464,10 +464,23 @@ void GLideN64Context::send_dl(const OSTask *task) {
     jfgnx_sync_gliden64_aspect();
     using Clock = std::chrono::steady_clock;
     const auto pass1_start = Clock::now();
-    const bool interpolating = nx::interpolating();
+    // Pass-2 in-betweens are a 60 Hz pair the eye (and phone) see as flicker
+    // on the title, idle, and strafe. The 30 fps Switch capture of the real
+    // tick was the image that looked right. Draw and present that tick only
+    // until the pair is a monotonic 0.5→1.0.
+    constexpr bool kPresentInBetween = false;
+    const bool interpolating = nx::interpolating() && kPresentInBetween;
     const uint32_t rcp_type = jfgnx_last_rcp_type();
     const bool side_task = jfgnx_rcp_is_side_task();
     g_last_dl_is_side.store(side_task, std::memory_order_relaxed);
+    if (!side_task) {
+        // New interpolated tick. Reset here, not only in update_screen: a clone
+        // DL is submitted before the next VI, so update_screen would see
+        // g_last_dl_is_side and skip the reset, leaving presents_this_dl_ >= 2
+        // and the cap stuck at 30 presents/s (in-between only).
+        presents_this_dl_ = 0;
+        presents_dl_index_ = n;
+    }
 
     uint32_t pass1_us = 0;
     if (side_task) {
@@ -513,9 +526,9 @@ void GLideN64Context::send_dl(const OSTask *task) {
 
     if (!side_task) {
         if (jfgnx_interp_begin_second_pass(pass1_us, interpolating)) {
-            // One or more VIs may have queued a present during pass 1. Show the
-            // latest now; claim skips every queued update it covered so the
-            // in-between and the real frame are not swapped in the same vblank.
+            // Present the pass-1 FBO (real) and skip queued VIs so pass 2's
+            // in-between is not swapped in the same refresh. Slot 0 already
+            // has the copy; the FBO still holds the real image.
             if (jfgnx_claim_screen_update()) {
                 update_screen();
             }
@@ -689,8 +702,8 @@ void GLideN64Context::update_screen() {
     const uint32_t dl = g_send_dl_count.load(std::memory_order_relaxed);
     if (dl != presents_dl_index_) {
         presents_dl_index_ = dl;
-        // Side DLs (clone / refract / blur) share the main DL's present budget
-        // so they cannot reset allowed=2 in the middle of an interpolated tick.
+        // Side DLs share the main tick's budget. The counter is zeroed when the
+        // main send_dl starts; a clone here must not start a new budget.
         if (!g_last_dl_is_side.load(std::memory_order_relaxed)) {
             presents_this_dl_ = 0;
         }

@@ -40,8 +40,8 @@ private:
     static constexpr uint32_t MAX_HELD_PRESENTS = 3;
     uint32_t presented_origin_ = 0;
     uint32_t held_presents_ = 0;
-    // Swaps already issued for the current interpolated tick's main DL.
-    // Clone / refract / blur DLs keep this counter so they cannot reset the cap.
+    // Swaps already issued for the current interpolated tick. Zeroed when the
+    // main send_dl starts; clone / refract / blur DLs keep the counter.
     uint32_t presents_dl_index_ = 0;
     uint32_t presents_this_dl_ = 0;
     // Frame Rate 30: one picture per main-loop tick (JFG submits two DLs per
