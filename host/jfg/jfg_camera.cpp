@@ -221,26 +221,42 @@ extern "C" void jfg_camera_override(uint8_t* rdram_, recomp_context* ctx) {
         boom = ORBIT_DISTANCE;
     }
     else {
-        if (flat < 20.0f || flat > 2000.0f) { g_cam.view_saved = false; g_cam.orbit_valid = false; return; } // not an ordinary follow camera (first person, a fixed view, ...)
-        game_elevation = angle_from_s16(rd16(cam + 2));
-        // The game's camera looks at a point above the character's feet: its distance from that point.
-        const float game_pivot = std::clamp((cy - py) - flat * std::tan(game_elevation), 0.0f, 200.0f);
-        const float game_boom = std::clamp(std::sqrt(flat * flat + (cy - py - game_pivot) * (cy - py - game_pivot)), 40.0f, 1000.0f);
+        // Not an ordinary follow camera (first person, a fixed view, ...). After
+        // L2/aim the game camera is still in close for a tick: taking that
+        // return presented one frame of that view (a different shot) before
+        // the orbit came back. Keep the orbit we had while aiming until it
+        // swings out (orbit_easing).
+        const bool easing_out_of_aim = g_cam.orbit_valid && g_cam.orbit_easing;
+        const bool in_close = flat < 20.0f || flat > 2000.0f;
+        if (in_close && !easing_out_of_aim) {
+            g_cam.view_saved = false;
+            g_cam.orbit_valid = false;
+            return;
+        }
         boom = ORBIT_DISTANCE;
-        if (g_cam.orbit_valid && g_cam.orbit_easing) {
-            // Just after aiming the game's camera is still in close and swings back out: the kept tilt stays until the
-            // game's is near it again (at most orbit_settle frames), then eases over to it, so the view does not jump
-            // when the aim button is let go.
-            constexpr float EASE = 0.15f, NEAR = 0.25f;
-            const bool back = std::fabs(game_boom - boom) < NEAR * boom;
-            const float ease = (back || g_cam.orbit_settle <= 0) ? EASE : 0.0f;
-            game_elevation = g_cam.orbit_elevation + (game_elevation - g_cam.orbit_elevation) * ease;
+        if (in_close) {
+            game_elevation = g_cam.orbit_elevation;
             if (g_cam.orbit_settle > 0) g_cam.orbit_settle--;
-            if (ease > 0.0f && std::fabs(game_elevation - angle_from_s16(rd16(cam + 2))) < 0.01f) g_cam.orbit_easing = false;
+        } else {
+            game_elevation = angle_from_s16(rd16(cam + 2));
+            // The game's camera looks at a point above the character's feet: its distance from that point.
+            const float game_pivot = std::clamp((cy - py) - flat * std::tan(game_elevation), 0.0f, 200.0f);
+            const float game_boom = std::clamp(std::sqrt(flat * flat + (cy - py - game_pivot) * (cy - py - game_pivot)), 40.0f, 1000.0f);
+            if (easing_out_of_aim) {
+                // Just after aiming the game's camera is still in close and swings back out: the kept tilt stays until the
+                // game's is near it again (at most orbit_settle frames), then eases over to it, so the view does not jump
+                // when the aim button is let go.
+                constexpr float EASE = 0.15f, NEAR = 0.25f;
+                const bool back = std::fabs(game_boom - boom) < NEAR * boom;
+                const float ease = (back || g_cam.orbit_settle <= 0) ? EASE : 0.0f;
+                game_elevation = g_cam.orbit_elevation + (game_elevation - g_cam.orbit_elevation) * ease;
+                if (g_cam.orbit_settle > 0) g_cam.orbit_settle--;
+                if (ease > 0.0f && std::fabs(game_elevation - angle_from_s16(rd16(cam + 2))) < 0.01f) g_cam.orbit_easing = false;
+            }
+            g_cam.orbit_elevation = game_elevation;
+            g_cam.orbit_boom = boom;
         }
         g_cam.orbit_valid = true;
-        g_cam.orbit_elevation = game_elevation;
-        g_cam.orbit_boom = boom;
     }
     float pivot;
     {

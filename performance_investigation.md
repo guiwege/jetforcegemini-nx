@@ -1703,3 +1703,21 @@ Overlay esperado ~30 (`p2=0`, `ib+=0`, `scr/s` ~30). Menu FR60 continua `interpo
 2. Hub 37 idle, câmara parada: sem flicker.
 3. Strafe: 30 fps nativo (como a captura Switch), **não** o hop de ib-only nem o par 60 Hz.
 4. Heartbeat: `p2=0 ib+=0 scr/s` ~30, `interpolating=1` se FR60 no menu.
+
+**Hardware:** flicker na abertura / idle **fechado** (captura Switch `…16050000-….mp4`, overlay 30, `p2=0`).
+
+### 2026-12-21 16:08 — frame errado ao largar L2 (aim)
+
+Na mesma captura: ao **desativar** a câmara de aim (L2), um quadro de outro sítio (first-person / câmara colada, personagem fantasma) antes da órbita voltar. `jfg_camera_override`: com `flat < 20` (câmara de aim do jogo ainda colada) fazia `return` e desenhava essa view. O `orbit_easing` (escrito para este caso) nunca corria — o teste de `flat` vinha **antes**.
+
+#### O que mudou
+
+Só [`host/jfg/jfg_camera.cpp`](host/jfg/jfg_camera.cpp). Enquanto `orbit_valid && orbit_easing`, `flat < 20` / `> 2000` **não** aborta: mantém `orbit_elevation` e `ORBIT_DISTANCE`. O ease para a câmara do jogo só quando ela já saiu do close. Interpolação / present cap intocados.
+
+#### Build
+
+`./scripts/build-nro.sh game` OK. NRO: `build/switch/switch/jetforcegemini-nx.nro` (**15 349 957 bytes**, 2026-12-21 16:08, sha256 `4c3aff55…9fd7`), staged. Incremental: `jfg_camera.o` + LTO.
+
+#### Hardware (pendente)
+
+Hub 37, dual-stick, L2 aim on/off várias vezes: ao largar, a vista deve ficar na órbita (sem um quadro first-person / outro sítio).
