@@ -161,6 +161,14 @@ void capture_end(uint8_t* rdram, bool still) {
         }
     }
     std::memcpy(raw, g_before.data(), bytes);
+    if (still && !g_pending.pixels.empty()) {
+        static uint32_t rain_log = 0;
+        if (rain_log < 4 || (rain_log % 60) == 0) {
+            std::fprintf(stderr, "[cpu-layer] rain fb=%06X px=%zu %ux%u\n", fb,
+                         g_pending.pixels.size(), g_capture_width, g_capture_height);
+        }
+        rain_log++;
+    }
 }
 
 // Splits the layer's moving pixels into their connected groups (game thread, once per layer).
@@ -391,8 +399,14 @@ bool cpu_layer_build(ImDrawList* list) {
     if (!jfg_renderer_adds_frames()) return false;
     std::lock_guard<std::mutex> lock(g_layer_mutex);
     Layer* cur = nullptr;
+    auto covers = [&](const Layer& l) {
+        if (l.seq == 0 || l.width == 0 || l.height == 0) return false;
+        if (l.fb == info.fbAddress) return true;
+        const uint32_t bytes = l.width * l.height * 2;
+        return info.fbAddress >= l.fb && info.fbAddress < l.fb + bytes;
+    };
     for (Layer& l : g_layers) {
-        if (l.seq != 0 && l.fb == info.fbAddress && (cur == nullptr || l.seq > cur->seq)) cur = &l;
+        if (covers(l) && (cur == nullptr || l.seq > cur->seq)) cur = &l;
     }
     if (g_trace) {
         trace_add((cur != nullptr && cur->width == info.fbWidth) ? g_trace_found : g_trace_missing, info.fbAddress,
@@ -412,10 +426,18 @@ bool cpu_layer_build(ImDrawList* list) {
     match_groups(*cur, prev);
     // Moved back toward the previous layer's place by the part of the step this frame has not reached yet.
     const float back = 1.0f - std::clamp(info.frameWeight, 0.0f, 1.0f);
-    // Square pixels, centred: in widescreen RT64 stretches the frame across the wider window, but pastes CPU-drawn pixels
-    // at the frame's height scale in the middle (RenderTarget::copyFromChanges, "pillarBox"), where the 4:3 picture sits.
-    const float sy = info.viewHeight / (float)info.fbHeight, sx = sy;
+    // PC RT64 stretches the 3D picture and pastes CPU pixels at the height scale in
+    // the middle 4:3 (RenderTarget::copyFromChanges, "pillarBox"). GLideN64's blit
+    // already lands in info.view*, so map 1:1 onto that rectangle (16:9 AR=3 fills
+    // the window; 4:3 is the pillarboxed view the filler set).
+    const float sy = info.viewHeight / (float)info.fbHeight;
+#if defined(__SWITCH__) || defined(NINTENDO_SWITCH)
+    const float sx = info.viewWidth / (float)info.fbWidth;
+    const float left = info.viewX;
+#else
+    const float sx = sy;
     const float left = info.viewX + 0.5f * info.viewWidth - 0.5f * (float)info.fbWidth * sx;
+#endif
     for (const LayerPixel& p : cur->pixels) {
         // Additive in the game: shown as the added colour over the picture, covering it by the amount of the brightest
         // channel added (result = added + (1 - that) x picture).
@@ -432,6 +454,12 @@ bool cpu_layer_build(ImDrawList* list) {
         const float x0 = left + px * sx, y0 = info.viewY + py * sy;
         list->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + sx, y0 + sy), col);
     }
+    static uint32_t present_log = 0;
+    if (present_log < 4 || (present_log % 60) == 0) {
+        std::fprintf(stderr, "[cpu-layer] present fb=%06X px=%zu view=%.0fx%.0f\n", info.fbAddress,
+                     cur->pixels.size(), info.viewWidth, info.viewHeight);
+    }
+    present_log++;
     return true;
 }
 

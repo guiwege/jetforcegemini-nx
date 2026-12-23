@@ -131,6 +131,11 @@ extern "C" int jfg_launch_ready(bool* skip_launcher) {
 extern "C" void jfg_tools_ui_frame(void) {}
 extern "C" void jfg_tools_key(int, int, int) {}
 
+// GLideN64 keeps the 3D image in a GPU FBO (copyToRDRAM=0). rainDraw / fxOutputLines
+// write the rain and reticles into RDRAM, which trips VI CFB and blit-replaces the
+// FBO with rain-on-black. Capture those pixels, restore RDRAM, and overlay them
+// on present — the same path Smooth Motion uses on PC. Always on: Frame Rate 30
+// has the same CFB hole.
 extern "C" int jfg_renderer_adds_frames(void) {
-    return 0;
+    return 1;
 }

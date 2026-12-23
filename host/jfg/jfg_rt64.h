@@ -17,6 +17,12 @@ struct RT64JfgPresentInfo {
     float frameWeight;   // the weight RT64 rendered this frame with (between the game frame before and this one)
 };
 extern RT64JfgPresentInfo rt64_jfg_present_info;
+
+struct ImDrawList;
+namespace jfg {
+bool cpu_layer_build(ImDrawList* list);
+void cpu_layer_trace_drawn(bool drawn);
+}
 extern std::atomic<int> rt64_jfg_ssao;            // lib/rt64/src/render/rt64_framebuffer_renderer.cpp (JFG patch)
 extern std::atomic<float> rt64_jfg_ssao_strength;
 extern std::atomic<float> rt64_jfg_ssao_radius;

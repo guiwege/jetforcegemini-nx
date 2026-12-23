@@ -42,6 +42,7 @@
 #include "GBI.h"
 #include "N64.h"
 #include "RSP.h"
+#include "VI.h"
 #include "gDP.h"
 #include "gSP.h"
 
@@ -914,6 +915,23 @@ extern "C" void jfgnx_interp_present_done() {
 	if (in_between_shown != nullptr)
 		interp_swap_color(in_between_shown, 0);
 	in_between_shown = nullptr;
+}
+
+extern "C" bool jfgnx_vi_buffer_info(u32 origin, u32 *start, u32 *width, u32 *height) {
+	FrameBuffer *buf = frameBufferList().findBuffer(origin);
+	if (buf == nullptr) {
+		return false;
+	}
+	if (start != nullptr) {
+		*start = buf->m_startAddress;
+	}
+	if (width != nullptr) {
+		*width = buf->m_width;
+	}
+	if (height != nullptr) {
+		*height = VI.height != 0 ? VI.height : buf->m_height;
+	}
+	return true;
 }
 
 extern "C" void jfgnx_rt64ex_save_state() {

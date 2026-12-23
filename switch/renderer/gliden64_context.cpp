@@ -31,6 +31,34 @@ extern "C" bool jfgnx_interp_begin_second_pass(uint32_t first_pass_us, bool want
 extern "C" void jfgnx_interp_end_second_pass();
 extern "C" bool jfgnx_interp_present_in_between(uint32_t origin);
 extern "C" void jfgnx_interp_present_done();
+extern "C" int jfg_widescreen_active(void);
+extern "C" bool jfgnx_vi_buffer_info(uint32_t origin, uint32_t *start, uint32_t *width,
+                                    uint32_t *height);
+
+void jfgnx_cpu_layer_fill_present(uint32_t origin, bool in_between) {
+    RT64JfgPresentInfo &info = rt64_jfg_present_info;
+    uint32_t start = 0, width = 0, height = 0;
+    if (!jfgnx_vi_buffer_info(origin, &start, &width, &height)) {
+        info = RT64JfgPresentInfo{};
+        return;
+    }
+    info.fbAddress = start;
+    info.fbWidth = width != 0 ? width : 320;
+    info.fbHeight = height != 0 ? height : 240;
+    info.frameWeight = in_between ? 0.5f : 1.0f;
+    info.weight = info.frameWeight;
+    if (jfg_widescreen_active() != 0) {
+        info.viewX = 0.0f;
+        info.viewY = 0.0f;
+        info.viewWidth = 1280.0f;
+        info.viewHeight = 720.0f;
+    } else {
+        info.viewX = 160.0f;
+        info.viewY = 0.0f;
+        info.viewWidth = 960.0f;
+        info.viewHeight = 720.0f;
+    }
+}
 extern "C" bool jfgnx_front_buffer_redrawn(uint32_t origin);
 extern "C" void jfgnx_interp_pass2_done(uint32_t us);
 extern "C" void jfgnx_interp_begin_side_task();
@@ -715,6 +743,7 @@ void GLideN64Context::update_screen() {
     // screen instead; the VI moves to the other buffer next. Bounded so a
     // single-buffered scene still refreshes.
     if (jfgnx_interp_present_in_between(origin)) {
+        jfgnx_cpu_layer_fill_present(origin, true);
         timed_update_screen();
         jfgnx_interp_present_done();
         held_presents_ = 0;
@@ -759,6 +788,7 @@ void GLideN64Context::update_screen() {
     }
     held_presents_ = 0;
     presented_origin_ = origin;
+    jfgnx_cpu_layer_fill_present(origin, false);
     timed_update_screen();
     presents_this_dl_++;
 }

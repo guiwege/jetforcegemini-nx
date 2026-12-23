@@ -576,8 +576,10 @@ void jfgnx_seed_gliden64_config() {
     // copyFrom overwrites a freshly drawn FBO with empty RDRAM on new CIs
     // (black 3rd logo / title / character select). ctSync's glReadPixels is
     // too slow on Mesa; the plugin turns copyTo off for 8-bit shadows.
-    // Rain/crosshair CPU writeback is not used while jfg_renderer_adds_frames()
-    // is 0. Depth is not a CPU writeback (stock default is cdSoftwareRender).
+    // Rain/reticles: jfg_renderer_adds_frames() is 1, so cpu_layer strips those
+    // CPU writes out of RDRAM (stops VI CFB replacing the FBO) and overlays
+    // them on present. Depth is not a CPU writeback (stock default is
+    // cdSoftwareRender).
     constexpr int kCopyColorDisable = 0; // Config::ctDisable
     constexpr int kCopyDepthDisable = 0; // Config::cdDisable
     set_param(gliden, "EnableCopyColorToRDRAM", int_param(kCopyColorDisable), false);

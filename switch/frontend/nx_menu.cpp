@@ -11,12 +11,15 @@
 
 #include "input.hpp"
 #include "input/input.hpp"
+#include "jfg_rt64.h"
 #include "nx_bindings.h"
 #include "nx_log.hpp"
 #include "nx_menu_widgets.h"
 #include "nx_pad.hpp"
 #include "nx_settings.h"
 #include "perf.hpp"
+
+extern "C" int jfg_renderer_adds_frames(void);
 
 #include <algorithm>
 #include <atomic>
@@ -1162,6 +1165,10 @@ void render(int width, int height, uint64_t now) {
     if (is_open) {
         draw_menu(io.DisplaySize.x, io.DisplaySize.y);
     }
+    if (jfg_renderer_adds_frames() != 0) {
+        const bool drawn = jfg::cpu_layer_build(ImGui::GetBackgroundDrawList());
+        jfg::cpu_layer_trace_drawn(drawn);
+    }
     if (nx::get(Setting::ShowFps) != 0) {
         draw_fps();
     }
@@ -1181,7 +1188,8 @@ void jfgnx_menu_on_swap(int width, int height) {
     const uint64_t now = SDL_GetTicks64();
     count_frame(now);
     update_input(now);
-    if (!is_open && nx::get(Setting::ShowFps) == 0) {
+    const bool cpu_layer = jfg_renderer_adds_frames() != 0;
+    if (!is_open && nx::get(Setting::ShowFps) == 0 && !cpu_layer) {
         return;
     }
     if (imgui_state == ImGuiState::NotStarted) {
