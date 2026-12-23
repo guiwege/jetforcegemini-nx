@@ -142,6 +142,7 @@ extern uint32_t g_tick_count;              // jfg_camera_controls calls
 bool boss_control_active();
 bool control_mods_blocked();               // cutscene or Floyd mission: the control and camera options are off
 void jfg_camera_controls(recomp_context* ctx); // game thread, right after joyRead (jfg_after_joy)
+void character_select_confirm();               // lock the facing hero on A in the treadmill rooms (jfg_controls.cpp)
 
 // Aiming. The character control data (object + 0x68) holds, as 16-bit angles: the direction the body faces (+0x11C,
 // copy +0x106, and the object's yaw) and the view pitch (+0x1E2, limited to 60 degrees); the reticle's offset from

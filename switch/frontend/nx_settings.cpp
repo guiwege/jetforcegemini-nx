@@ -76,8 +76,8 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Controls", "rumble", "Rumble", "Rumble strength.", 25, {}, 0, 100, 5, false, "%"},
     {"Controls", "dual_stick", "Dual Stick",
      "On: left stick runs relative to the camera; right stick orbits, and aims while ZL is held. Off: the "
-     "1999 NSO map (right stick is C: jump, crouch, sidestep). Menus, cutscenes, Floyd, and races stay on "
-     "the original layout.",
+     "1999 NSO map (right stick is C: jump, crouch, sidestep). Menus, character select, cutscenes, Floyd, "
+     "and races stay on the original layout.",
      1, OFF_ON},
     {"Controls", "dual_layout", "Dual Layout",
      "Built-in Modern map instead of the Controller bindings tab: ZL aim, ZR fire, printed B jump, printed A "

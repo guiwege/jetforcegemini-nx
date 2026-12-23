@@ -84,9 +84,116 @@ extern "C" int jfg_sprint_enabled(void) { return g.sprint ? 1 : 0; }
 extern "C" void jfg_sprint_input(int held) { g_sprint_held.store(held != 0, std::memory_order_relaxed); }
 
 // Levels played with the game's own controls even with dual stick / mouse and keyboard on: the Mizar race (the ship
-// steers with the stick, which the dual-stick camera and movement would take over) and the multiplayer races.
+// steers with the stick, which the dual-stick camera and movement would take over), the multiplayer races, and the
+// character-select rooms. Those rooms use overlay 135's menuCam (not the follow camera): A confirms the treadmill
+// menuCam is focused on. Dual-stick orbit would show one hero while menuCam still had another. The rooms also need
+// the NSO face buttons (south = N64 A) so Dual Layout does not turn south into C-Up.
 bool level_uses_original_controls(int level) {
-    return level == 268 /* Mizar Racer */ || level == 258 /* Multi Race */ || level == 397 /* Multi Race II */;
+    return level == 268 /* Mizar Racer */ || level == 258 /* Multi Race */ || level == 397 /* Multi Race II */ ||
+           level == LEVEL_CHARACTER_SELECT || level == LEVEL_MULTI_CHARACTER_SELECT;
+}
+
+// Character select (level 127 / 161): A starts a fade of 0x50 frames and only then reads menuCam's slot (+0x51)
+// through table {Juno, Vela, Lupus} at 0x82381138. Stick X past ±32 (held, not an edge) or N64 L/R still cycle
+// that slot during the fade, with a 20-frame cooldown — one extra step with Lupus locked is exactly Juno↔Vela,
+// and the camera then snaps to the newly confirmed treadmill. Lock who is in front of the camera on the A press.
+constexpr uint32_t ADDR_CHARSEL_CAM_DATA = 0x82381224; // overlay 58: Obj::Data of the cached menuCam
+constexpr uint32_t ADDR_CHARSEL_HERO_TABLE = 0x82381138; // s8[3]: slot → hero
+constexpr int16_t KIND_MENU_CAM_FOCUS = 0x47;
+constexpr uint16_t N64_A = 0x8000, N64_B = 0x4000, N64_L = 0x0020, N64_R = 0x0010;
+
+uint32_t charsel_cam_data() {
+    const uint32_t cached = rd32(ADDR_CHARSEL_CAM_DATA);
+    auto focuses = [](uint32_t data) {
+        if (!valid_ptr(data)) return 0;
+        int n = 0;
+        for (int i = 0; i < 3; i++) {
+            const uint32_t foc = rd32(data + 4u + 4u * (uint32_t)i);
+            if (valid_ptr(foc) && Obj::Kind::get(foc) == KIND_MENU_CAM_FOCUS) n++;
+        }
+        return n;
+    };
+    if (focuses(cached) >= 2) return cached;
+    const uint32_t list = rd32(ADDR_ObjList);
+    const int count = std::min((int)(int32_t)rd32(ADDR_ObjListCount), 512);
+    if (!valid_ptr(list)) return 0;
+    for (int i = 0; i < count; i++) {
+        const uint32_t obj = rd32(list + 4u * (uint32_t)i);
+        if (!valid_ptr(obj)) continue;
+        const uint32_t data = Obj::Data::get(obj);
+        if (focuses(data) >= 2) return data;
+    }
+    return 0;
+}
+
+int charsel_slot_for_hero(int hero) {
+    if (hero < 0 || hero > 2) return -1;
+    for (int slot = 0; slot < 3; slot++) {
+        if ((int8_t)rd8(ADDR_CHARSEL_HERO_TABLE + (uint32_t)slot) == hero) return slot;
+    }
+    static constexpr int kSlot[3] = {1, 0, 2}; // Vela, Juno, Lupus — inverse of the overlay 58 table
+    return kSlot[hero];
+}
+
+// Hero whose treadmill the game camera is looking at (XZ, in front of the view). -1 if none.
+int charsel_hero_in_front() {
+    const uint32_t cam = ADDR_cameraActorArray + Camera::Size * (rd32(ADDR_cameraNo) & 3u);
+    if (!valid_ptr(cam)) return -1;
+    const float cx = Camera::PosX::get(cam), cz = Camera::PosZ::get(cam);
+    const float yaw = angle_from_s16(Camera::Yaw::get(cam));
+    // Stored yaw is minus the heading the camera looks along (jfg_camera.cpp).
+    const float fx = -std::sin(yaw), fz = std::cos(yaw);
+    const uint32_t list = rd32(ADDR_ObjList);
+    const int count = std::min((int)(int32_t)rd32(ADDR_ObjListCount), 512);
+    if (!valid_ptr(list)) return -1;
+    int best = -1;
+    float best_score = -1e9f;
+    for (int i = 0; i < count; i++) {
+        const uint32_t obj = rd32(list + 4u * (uint32_t)i);
+        if (!valid_ptr(obj) || Obj::Kind::get(obj) != 1) continue;
+        const uint32_t data = Obj::Data::get(obj);
+        if (!valid_ptr(data)) continue;
+        const int hero = PlayerData::Character::get(data) & 3;
+        if (hero > 2) continue;
+        const float dx = Obj::PosX::get(obj) - cx, dz = Obj::PosZ::get(obj) - cz;
+        const float score = dx * fx + dz * fz;
+        if (score > best_score) {
+            best_score = score;
+            best = hero;
+        }
+    }
+    return best_score > 0.0f ? best : -1;
+}
+
+void character_select_confirm() {
+    static int locked_slot = -1;
+    const int level = (int16_t)rd16(ADDR_currentLevel);
+    const bool room = level == LEVEL_CHARACTER_SELECT || level == LEVEL_MULTI_CHARACTER_SELECT;
+    if (!room) {
+        locked_slot = -1;
+        return;
+    }
+    const uint32_t i = rd8(ADDR_sPlayerID) & 3u;
+    const uint32_t pad = ADDR_sControllerCurrData + Pad::Size * i;
+    const uint16_t pressed = rd16(ADDR_buttonsPressed + 2u * i);
+    if (pressed & N64_B) locked_slot = -1;
+    if ((pressed & N64_A) && locked_slot < 0) {
+        const int hero = charsel_hero_in_front();
+        int slot = charsel_slot_for_hero(hero);
+        if (slot < 0) {
+            const uint32_t data = charsel_cam_data();
+            if (valid_ptr(data)) slot = (int)(int8_t)rd8(data + 0x51);
+        }
+        if (slot >= 0 && slot <= 2) locked_slot = slot;
+    }
+    if (locked_slot < 0) return;
+    Pad::StickX::set(pad, 0);
+    Pad::Buttons::set(pad, (uint16_t)(Pad::Buttons::get(pad) & ~(N64_L | N64_R)));
+    wr16(ADDR_buttonsPressed + 2u * i, (uint16_t)(rd16(ADDR_buttonsPressed + 2u * i) & ~(N64_L | N64_R)));
+    const uint32_t data = charsel_cam_data();
+    if (!valid_ptr(data)) return;
+    wr8(data + 0x51, (uint8_t)locked_slot);
+    wr8(data + 0x53, 20); // menuCam's stick-cycle cooldown: ignore leftover deflection this tick
 }
 
 extern "C" int jfg_dual_stick_active(void) {

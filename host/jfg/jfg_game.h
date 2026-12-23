@@ -97,7 +97,8 @@ constexpr uint32_t ROM_ASSET_DATA  = 0xB1880;
 
 // The story intro after creating a file (levels 322-327) and where START takes it to (jfg_after_joy).
 constexpr uint32_t ADDR_waitMidiSync = 0x800A326C, ADDR_midiSyncReached = 0x800E9774; // see the story skip in jfg_debug_frame
-constexpr int LEVEL_STORY_FIRST = 322, LEVEL_STORY_LAST = 327, LEVEL_CHARACTER_SELECT = 127;
+constexpr int LEVEL_STORY_FIRST = 322, LEVEL_STORY_LAST = 327, LEVEL_CHARACTER_SELECT = 127,
+              LEVEL_MULTI_CHARACTER_SELECT = 161; // "Multi Player Character Select"
 
 // A Floyd mission (the player flies Floyd; `robotMission`, u8, is what the game itself checks to show the mission's
 // pause menu). The control and camera options are built around the character, so they are all off during one.

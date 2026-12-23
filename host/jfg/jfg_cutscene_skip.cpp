@@ -109,6 +109,7 @@ extern "C" void jfg_after_joy(uint8_t* rdram_, recomp_context* ctx) {
             if (!st.started) { st.started = true; wr16(ADDR_buttonsPressed + 2u * (rd8(ADDR_sPlayerID) & 3u), (uint16_t)(rd16(ADDR_buttonsPressed + 2u * (rd8(ADDR_sPlayerID) & 3u)) | st.buttons)); }
         }
     }
+    character_select_confirm();
     if (g_reset_press_start) { // F5 while paused: close the pause screen first (see jfg_debug_frame)
         g_reset_press_start = false;
         const uint32_t i = rd8(ADDR_sPlayerID) & 3u;
