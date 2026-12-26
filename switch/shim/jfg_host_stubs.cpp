@@ -77,6 +77,18 @@ namespace {
 // One per main-loop tick (entry of func_80044FAC). Frame Rate 30 uses it to
 // present one picture per game tick instead of one per display list.
 std::atomic<uint32_t> g_jfgnx_main_ticks{0};
+
+// A cheat checkbox drives one of the game's own u8 flags: forced to 1 every tick
+// while ticked, cleared once on untick. Same as PC jfg_tick.cpp.
+void apply_flag(bool want, bool& applied, uint32_t addr) {
+    if (want) {
+        jfg::wr8(addr, 1);
+        applied = true;
+    } else if (applied) {
+        jfg::wr8(addr, 0);
+        applied = false;
+    }
+}
 } // namespace
 
 extern "C" uint32_t jfgnx_main_tick_count() {
@@ -106,6 +118,11 @@ extern "C" void jfg_debug_frame(uint8_t* rdram, recomp_context* ctx) {
     // NX menu into that file.
     jfg::g.widescreen = nx::widescreen();
     nx::apply_jfg_controls_from_nx();
+    jfg::g.invulnerable = nx::get(nx::Setting::GodMode) != 0;
+    jfg::g.infinite_ammo = nx::get(nx::Setting::InfiniteAmmo) != 0;
+    jfg::g.super_jump = nx::get(nx::Setting::SuperJump) != 0;
+    apply_flag(jfg::g.invulnerable, jfg::g.applied_invulnerable, jfg::ADDR_invulnerabilityCheat);
+    apply_flag(jfg::g.infinite_ammo, jfg::g.applied_ammo, jfg::ADDR_DebugAmmoFlag);
     jfg::update_dump_folder();
     jfg::apply_no_lod(ctx);
     jfg::apply_weapons();

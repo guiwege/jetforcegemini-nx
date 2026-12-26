@@ -78,7 +78,7 @@ NxPad read_controller(SDL_GameController* controller) {
 }
 
 // Dual-stick Modern layout (PC Xbox map, SDL positions). Printed Switch:
-// south B jumps, east A crouches, ZL aims, ZR fires, L3 sprints.
+// south B jumps, east A crouches, ZL aims, ZR fires, L3 toggles sprint.
 uint16_t modern_n64_buttons(const NxPad& pad) {
     struct Entry {
         uint32_t nx;

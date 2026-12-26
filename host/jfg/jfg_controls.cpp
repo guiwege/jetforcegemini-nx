@@ -77,11 +77,26 @@ float g_sign_move = -1.0f, g_sign_cam = -1.0f;
 
 bool control_mods_blocked() { return in_cutscene() || rd8(ADDR_robotMission) != 0; } // see ADDR_robotMission
 
-// Sprint (src/input/controls.cpp): the sprint button as last read by the input thread. With the option off the left
-// stick click keeps its crouch in the dual-stick layout.
+// Sprint (src/input/controls.cpp): L3 latches on a press. With the option off the left stick click keeps its
+// crouch in the dual-stick layout. The menu calling this with 0 does not clear the latch.
 std::atomic<bool> g_sprint_held{ false };
 extern "C" int jfg_sprint_enabled(void) { return g.sprint ? 1 : 0; }
-extern "C" void jfg_sprint_input(int held) { g_sprint_held.store(held != 0, std::memory_order_relaxed); }
+extern "C" void jfg_sprint_input(int held) {
+    static bool prev = false;
+    static bool latched = false;
+    if (!g.sprint) {
+        prev = false;
+        latched = false;
+        g_sprint_held.store(false, std::memory_order_relaxed);
+        return;
+    }
+    const bool down = held != 0;
+    if (down && !prev) {
+        latched = !latched;
+    }
+    prev = down;
+    g_sprint_held.store(latched, std::memory_order_relaxed);
+}
 
 // Levels played with the game's own controls even with dual stick / mouse and keyboard on: the Mizar race (the ship
 // steers with the stick, which the dual-stick camera and movement would take over), the multiplayer races, and the
@@ -1054,18 +1069,24 @@ extern "C" void jfg_move_scale(uint8_t* rdram_, recomp_context* ctx) {
             if (length > 0.0f) normalize = std::max(std::fabs(forward), std::fabs(sideways)) / length;
         }
     }
-    const float factor_xz = g_cam.move_factor * dive * normalize, factor_y = dive;
+    // Super jump: extra upward step while in the jump/fall state, hidden from the game's velocity the same
+    // way movement speed is. Falling is left alone so they do not slam in from the extra height.
+    constexpr float SUPER_JUMP = 2.5f;
+    const float step_y = as_float(ctx->r6);
+    const bool jumping = !swim && (PlayerData::State::get(data) & ~0x20u) == PlayerData::StateJumping;
+    const float jump = (g.super_jump && jumping && step_y > 0.0f) ? SUPER_JUMP : 1.0f;
+    const float factor_xz = g_cam.move_factor * dive * normalize, factor_y = dive * jump;
     if (factor_xz == 1.0f && factor_y == 1.0f && !even) return;
     auto as_bits = [](float f) { uint32_t bits; std::memcpy(&bits, &f, 4); return bits; };
     const float dx = sx * factor_xz - as_float(ctx->r5), dz = sz * factor_xz - as_float(ctx->r7);
-    const float dy = swim ? as_float(ctx->r6) * (factor_y - 1.0f) : 0.0f;
+    const float dy = (factor_y != 1.0f) ? step_y * (factor_y - 1.0f) : 0.0f;
     if (dx == 0.0f && dy == 0.0f && dz == 0.0f) return;
     const float x0 = Obj::PosX::get(obj), y0 = Obj::PosY::get(obj), z0 = Obj::PosZ::get(obj);
     busy = true;
     call_game(objMoveXYZ, ctx, { obj, as_bits(dx), as_bits(dy), as_bits(dz) });
     busy = false;
     PlayerData::SavedX::set(data, PlayerData::SavedX::get(data) + (Obj::PosX::get(obj) - x0));
-    if (swim) PlayerData::SavedY::set(data, PlayerData::SavedY::get(data) + (Obj::PosY::get(obj) - y0));
+    if (factor_y != 1.0f) PlayerData::SavedY::set(data, PlayerData::SavedY::get(data) + (Obj::PosY::get(obj) - y0));
     PlayerData::SavedZ::set(data, PlayerData::SavedZ::get(data) + (Obj::PosZ::get(obj) - z0));
 }
 

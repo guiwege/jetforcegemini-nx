@@ -23,11 +23,17 @@ void apply_damage_taken(uint32_t obj) {
     const uint32_t hit = obj != 0 ? Obj::Damage::get(obj) : 0;
     if (!valid_ptr(hit)) { last_obj = 0; last_health = -1; return; }
     int health = Damage::Health::get(hit);
-    if (obj == last_obj && last_health >= 0 && health < last_health && g.damage_taken != 100 && !g.invulnerable) {
-        const int lost = last_health - health;
-        const int scaled = (int)std::lround(lost * (double)g.damage_taken / 100.0);
-        health = std::max(-0x7FFF, last_health - scaled);
-        Damage::Health::set(hit, (int16_t)health);
+    if (obj == last_obj && last_health >= 0 && health < last_health) {
+        if (g.invulnerable) {
+            // Retail invulnerabilityCheat misses falls / lava; put the health back.
+            health = last_health;
+            Damage::Health::set(hit, (int16_t)health);
+        } else if (g.damage_taken != 100) {
+            const int lost = last_health - health;
+            const int scaled = (int)std::lround(lost * (double)g.damage_taken / 100.0);
+            health = std::max(-0x7FFF, last_health - scaled);
+            Damage::Health::set(hit, (int16_t)health);
+        }
     }
     last_obj = obj;
     last_health = health;

@@ -20,6 +20,7 @@ constexpr bool DIVE_SPEED_OPTION = false;
 // --- persistent menu state -----------------------------------------------------------------------------------------
 struct State {
     bool invulnerable = false, infinite_ammo = false, all_weapons = false, all_levels = false;
+    bool super_jump = false;       // cheat: jumps go higher (jfg_move_scale); not a retail flag
     bool applied_invulnerable = false, applied_ammo = false, applied_weapons = false, applied_levels = false;
     int  warp_level = 0, warp_character = -1, warp_entrance = 0;
     char level_filter[32] = {};
@@ -83,8 +84,8 @@ struct State {
     bool dual_stick = false;       // modern twin-stick layout, see jfg_dual_stick()
     bool invert_aim_y = false;     // dual stick: right stick up aims down (the game's original behaviour)
     int  move_speed = 100;         // how fast the character moves over the ground, percent (any layout)
-    bool sprint = false;           // hold left-stick click / Left Shift to run faster (jfg_camera_controls)
-    int  sprint_speed = 160;       // sprint: ground speed while it is held, percent
+    bool sprint = false;           // L3 / Left Shift toggles faster running (jfg_camera_controls)
+    int  sprint_speed = 160;       // sprint: ground speed while it is on, percent
     bool sprint_aiming = false;    // sprint also works while aiming (the aim walk)
     bool sprint_swimming = false;  // sprint also works while swimming (Vela, at the surface and diving)
     int  sprint_swim_speed = 160;  // swim sprint: swimming speed while it is held, percent (on top of the Dive speed)

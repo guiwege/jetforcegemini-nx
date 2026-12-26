@@ -185,7 +185,7 @@ up after close. Plus alone still pauses.
 | ZR | Z | **fire** |
 | B (south) | C-Up | **jump** |
 | A (east) | C-Down | **crouch** |
-| L3 | — | **sprint** (default). If Sprint is Off in Options, L3 crouches instead |
+| L3 | — | **sprint** toggle (default). Press to run faster, press again to stop. If Sprint is Off in Options, L3 crouches instead |
 | X (north) **or** R | A | next weapon |
 | Y (west) **or** L | B | previous weapon |
 | R3 **or** Minus | L | N64 L |
@@ -226,7 +226,7 @@ Restart / Close sit on the top bar. Restart is enabled when the homebrew
 loader supports `envSetNextLoad` (title override from the Homebrew Menu
 does). The game keeps running (audio included); only the pad is held.
 
-Master volume, rumble, Dual Stick and the other Controls rows, Frame Rate,
+Master volume, rumble, Dual Stick and the other Controls rows, Cheats, Frame Rate,
 menu theme / opacity / size, Show FPS, and Clock Profile apply at once.
 Aspect ratio, internal resolution, and **Graphics** apply on the next start
 (Restart in the menu, or HOME and relaunch).
@@ -238,7 +238,8 @@ Aspect ratio, internal resolution, and **Graphics** apply on the next start
 | **Audio** | Master volume only (the NX mixer is one SDL stream). No separate Music / SFX. |
 | **Performance** | Clock Profile: **0** Console Default, **1** Docked GPU (default), **2** / **3** no-op. See [Performance](#performance). |
 | **Graphics** | GLideN64 seed, after Restart. Defaults: Vertical Sync **Off**; **8-bit Shadows** On (native 8-bit, less fill); **2D Backgrounds** One piece; **Dither** On; **Software Clip** Off; **Legacy Blend** On; **Ignore BG Filter** On. |
-| **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3) and speeds; camera and aim. No mouse/keyboard. |
+| **Controls** | Rumble; **Dual Stick** (On by default); Dual Layout; Swap Triggers; invert camera/aim Y; Sprint (L3 toggle) and speeds; camera and aim. No mouse/keyboard. |
+| **Cheats** | **God Mode**, **Infinite Ammo**, and **Super Jump** (all Off by default). God Mode and Infinite Ammo are the game's own retail cheat flags; Super Jump is a port extra. None of them are written into the game's save. |
 | **Menu** | Orange or gray theme, opacity, size |
 
 The table is the **Settings** tab. The **Controller bindings** tab remaps

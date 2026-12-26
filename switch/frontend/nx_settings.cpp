@@ -22,7 +22,7 @@ constexpr const char *SETTINGS_PATH = NX_SETTINGS_PATH;
 constexpr int COUNT = static_cast<int>(nx::Setting::Count);
 constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 
-// Order follows nx::Setting. No music/sfx, FOV, cheats, mouse_keyboard, or mouse_*.
+// Order follows nx::Setting. No music/sfx, FOV, mouse_keyboard, or mouse_*.
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
      "4:3 is the original framing, with black bars. 16:9 gameplay fills 1280x720 with extra world "
@@ -81,7 +81,7 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      1, OFF_ON},
     {"Controls", "dual_layout", "Dual Layout",
      "Built-in Modern map instead of the Controller bindings tab: ZL aim, ZR fire, printed B jump, printed A "
-     "crouch, L3 sprint. Only used while Dual Stick is on.",
+     "crouch, L3 toggle sprint. Only used while Dual Stick is on.",
      1, OFF_ON},
     {"Controls", "swap_triggers", "Swap Triggers", "ZR aims and ZL fires.", 0, OFF_ON},
     {"Controls", "invert_camera_y", "Invert Camera Y",
@@ -89,10 +89,10 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Controls", "invert_aim_y", "Invert Aim Y",
      "Dual stick: right stick up aims down (the original flight-stick style).", 0, OFF_ON},
     {"Controls", "sprint", "Sprint",
-     "Hold L3 to run faster. In the built-in Dual Layout, L3 then sprints instead of crouching; printed A "
-     "still crouches.",
+     "Press L3 to toggle faster running. Press again to stop. In the built-in Dual Layout, L3 then "
+     "sprints instead of crouching; printed A still crouches.",
      1, OFF_ON},
-    {"Controls", "sprint_speed", "Sprint Speed", "Ground speed while L3 is held, on top of Movement Speed.", 160,
+    {"Controls", "sprint_speed", "Sprint Speed", "Ground speed while sprint is on, on top of Movement Speed.", 160,
      {}, 100, 200, 10, false, "%"},
     {"Controls", "move_speed", "Movement Speed", "How fast the character moves over the ground.", 110, {}, 50,
      200, 10, false, "%"},
@@ -117,6 +117,17 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      "The jump button jumps while aiming instead of zooming. Zoom with the D-pad.", 1, OFF_ON},
     {"Controls", "aim_speed", "Aim Speed", "How fast the stick turns the view / moves the reticle while aiming.",
      100, {}, 10, 200, 10, false, "%"},
+    {"Cheats", "god_mode", "God Mode",
+     "The game's invulnerability cheat: shots and most hits do not take health. Falls and lava are "
+     "put back if they still drop it. Not written into the game's save.",
+     0, OFF_ON},
+    {"Cheats", "infinite_ammo", "Infinite Ammo",
+     "The game's unlimited-ammo cheat: firing does not spend ammo. Not written into the game's save.",
+     0, OFF_ON},
+    {"Cheats", "super_jump", "Super Jump",
+     "Jumps go about two and a half times as high. Falling is unchanged. A long fall can still hurt "
+     "unless God Mode is on. Not written into the game's save.",
+     0, OFF_ON},
     {"Menu", "menu_theme", "Menu Theme", "Colors of this menu: orange or gray.", 0, {"Orange", "Gray"}},
     {"Menu", "menu_opacity", "Menu Opacity", "How much of the game shows through this menu: less is more.", 95,
      {}, 50, 100, 5, false, "%"},
@@ -129,7 +140,9 @@ static_assert(static_cast<int>(nx::Setting::FrameRate) + 1 == static_cast<int>(n
 static_assert(static_cast<int>(nx::Setting::ClockProfile) + 1 == static_cast<int>(nx::Setting::VerticalSync));
 static_assert(static_cast<int>(nx::Setting::IgnoreBgFilter) + 1 == static_cast<int>(nx::Setting::Rumble));
 static_assert(static_cast<int>(nx::Setting::Rumble) + 1 == static_cast<int>(nx::Setting::DualStick));
-static_assert(static_cast<int>(nx::Setting::AimSpeed) + 1 == static_cast<int>(nx::Setting::MenuTheme));
+static_assert(static_cast<int>(nx::Setting::AimSpeed) + 1 == static_cast<int>(nx::Setting::GodMode));
+static_assert(static_cast<int>(nx::Setting::InfiniteAmmo) + 1 == static_cast<int>(nx::Setting::SuperJump));
+static_assert(static_cast<int>(nx::Setting::SuperJump) + 1 == static_cast<int>(nx::Setting::MenuTheme));
 
 std::atomic<int> values[COUNT];
 int startup_values[COUNT];
