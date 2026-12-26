@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 extern std::atomic<uint32_t> rt64_jfg_screen_fb;      // lib/rt64/src/hle/rt64_state.cpp (JFG patch): framebuffer of the latest screen update
 extern std::atomic<uint32_t> rt64_jfg_screen_updates; // ... and how many screen updates RT64 has taken
@@ -20,6 +21,13 @@ extern RT64JfgPresentInfo rt64_jfg_present_info;
 
 struct ImDrawList;
 namespace jfg {
+// Additive CPU rain/reticle quads in the same window space as viewX/viewY (PC pillarBox).
+struct CpuLayerQuad {
+    float x0, y0, x1, y1;
+    float r, g, b; // 0..1, added to the picture
+    bool still;    // rain (true) vs reticles (false)
+};
+bool cpu_layer_collect(std::vector<CpuLayerQuad>* out);
 bool cpu_layer_build(ImDrawList* list);
 void cpu_layer_trace_drawn(bool drawn);
 }

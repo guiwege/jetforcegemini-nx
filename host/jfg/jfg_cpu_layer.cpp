@@ -164,8 +164,17 @@ void capture_end(uint8_t* rdram, bool still) {
     if (still && !g_pending.pixels.empty()) {
         static uint32_t rain_log = 0;
         if (rain_log < 4 || (rain_log % 60) == 0) {
-            std::fprintf(stderr, "[cpu-layer] rain fb=%06X px=%zu %ux%u\n", fb,
-                         g_pending.pixels.size(), g_capture_width, g_capture_height);
+            int bx0 = 9999, by0 = 9999, bx1 = -1, by1 = -1, still_n = 0;
+            for (const LayerPixel& p : g_pending.pixels) {
+                if (!p.still) continue;
+                still_n++;
+                bx0 = std::min(bx0, (int)p.x);
+                by0 = std::min(by0, (int)p.y);
+                bx1 = std::max(bx1, (int)p.x);
+                by1 = std::max(by1, (int)p.y);
+            }
+            std::fprintf(stderr, "[cpu-layer] rain fb=%06X px=%zu still=%d box %d,%d-%d,%d %ux%u\n", fb,
+                         g_pending.pixels.size(), still_n, bx0, by0, bx1, by1, g_capture_width, g_capture_height);
         }
         rain_log++;
     }
@@ -393,7 +402,9 @@ extern "C" void jfg_cpu_lines_faded(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // Present thread (render hook): the layer for the frame being presented, in window pixels. False if there is none.
-bool cpu_layer_build(ImDrawList* list) {
+bool cpu_layer_collect(std::vector<CpuLayerQuad>* out) {
+    if (out == nullptr) return false;
+    out->clear();
     const RT64JfgPresentInfo& info = rt64_jfg_present_info;
     if (info.fbWidth == 0 || info.viewWidth <= 0.0f || info.viewHeight <= 0.0f) return false;
     if (!jfg_renderer_adds_frames()) return false;
@@ -415,7 +426,7 @@ bool cpu_layer_build(ImDrawList* list) {
             std::fprintf(stderr, "[cpu-layer] captured:%s | presented with layer:%s | without:%s | fb %ux%u\n",
                          trace_text(g_trace_published).c_str(), trace_text(g_trace_found).c_str(), trace_text(g_trace_missing).c_str(),
                          info.fbWidth, info.fbHeight);
-            for (auto* list : { &g_trace_published, &g_trace_found, &g_trace_missing }) for (TraceCount& t : *list) t = TraceCount();
+            for (auto* tlist : { &g_trace_published, &g_trace_found, &g_trace_missing }) for (TraceCount& t : *tlist) t = TraceCount();
         }
     }
     if (cur == nullptr || cur->pixels.empty() || cur->width != info.fbWidth) return false;
@@ -424,35 +435,32 @@ bool cpu_layer_build(ImDrawList* list) {
         if (l.seq + 1 == cur->seq && l.width == cur->width && l.height == cur->height) prev = &l;
     }
     match_groups(*cur, prev);
-    // Moved back toward the previous layer's place by the part of the step this frame has not reached yet.
     const float back = 1.0f - std::clamp(info.frameWeight, 0.0f, 1.0f);
-    // PC RT64 stretches the 3D picture and pastes CPU pixels at the height scale in
-    // the middle 4:3 (RenderTarget::copyFromChanges, "pillarBox"). GLideN64's blit
-    // already lands in info.view*, so map 1:1 onto that rectangle (16:9 AR=3 fills
-    // the window; 4:3 is the pillarboxed view the filler set).
-    const float sy = info.viewHeight / (float)info.fbHeight;
-#if defined(__SWITCH__) || defined(NINTENDO_SWITCH)
+    // Map CPU pixels onto the same view GLideN64 presents. Widescreen uses aAdjust43
+    // (4:3 stretched across 16:9), so rain/reticles must use the view's width too —
+    // square-pixel pillarbox left them only in the centre 4:3.
     const float sx = info.viewWidth / (float)info.fbWidth;
+    const float sy = info.viewHeight / (float)info.fbHeight;
     const float left = info.viewX;
-#else
-    const float sx = sy;
-    const float left = info.viewX + 0.5f * info.viewWidth - 0.5f * (float)info.fbWidth * sx;
-#endif
+    out->reserve(cur->pixels.size());
     for (const LayerPixel& p : cur->pixels) {
-        // Additive in the game: shown as the added colour over the picture, covering it by the amount of the brightest
-        // channel added (result = added + (1 - that) x picture).
-        const int m = std::max({ (int)p.r, (int)p.g, (int)p.b });
-        const float alpha = (float)m / 31.0f;
-        const ImU32 col = IM_COL32(p.r * 255 / m, p.g * 255 / m, p.b * 255 / m, (int)(alpha * 255.0f + 0.5f));
         float px = (float)p.x, py = (float)p.y;
         if (!p.still) {
-            // From the previous layer's drawn place to this one's (each where the game drew it plus its bias).
-            const float ox = (p.group != NO_GROUP) ? cur->groups[p.group].ox : 0.0f, oy = (p.group != NO_GROUP) ? cur->groups[p.group].oy : 0.0f;
+            const float ox = (p.group != NO_GROUP) ? cur->groups[p.group].ox : 0.0f;
+            const float oy = (p.group != NO_GROUP) ? cur->groups[p.group].oy : 0.0f;
             px += cur->bias_x + (ox + cur->prev_bias_x - cur->bias_x) * back;
             py += cur->bias_y + (oy + cur->prev_bias_y - cur->bias_y) * back;
         }
-        const float x0 = left + px * sx, y0 = info.viewY + py * sy;
-        list->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + sx, y0 + sy), col);
+        CpuLayerQuad q;
+        q.x0 = left + px * sx;
+        q.y0 = info.viewY + py * sy;
+        q.x1 = q.x0 + sx;
+        q.y1 = q.y0 + sy;
+        q.r = (float)p.r / 31.0f;
+        q.g = (float)p.g / 31.0f;
+        q.b = (float)p.b / 31.0f;
+        q.still = p.still;
+        out->push_back(q);
     }
     static uint32_t present_log = 0;
     if (present_log < 4 || (present_log % 60) == 0) {
@@ -460,6 +468,20 @@ bool cpu_layer_build(ImDrawList* list) {
                      cur->pixels.size(), info.viewWidth, info.viewHeight);
     }
     present_log++;
+    return !out->empty();
+}
+
+bool cpu_layer_build(ImDrawList* list) {
+    std::vector<CpuLayerQuad> quads;
+    if (!cpu_layer_collect(&quads)) return false;
+    for (const CpuLayerQuad& q : quads) {
+        const int m = std::max({ (int)(q.r * 31.0f + 0.5f), (int)(q.g * 31.0f + 0.5f), (int)(q.b * 31.0f + 0.5f) });
+        if (m <= 0) continue;
+        const float alpha = (float)m / 31.0f;
+        const ImU32 col = IM_COL32((int)(q.r / alpha * 255.0f + 0.5f), (int)(q.g / alpha * 255.0f + 0.5f),
+                                   (int)(q.b / alpha * 255.0f + 0.5f), (int)(alpha * 255.0f + 0.5f));
+        list->AddRectFilled(ImVec2(q.x0, q.y0), ImVec2(q.x1, q.y1), col);
+    }
     return true;
 }
 

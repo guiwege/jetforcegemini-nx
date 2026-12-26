@@ -1142,6 +1142,82 @@ void draw_fps() {
     draw->AddText({20.0f, y}, OVERLAY_TEXT, clocks);
 }
 
+// Rain/reticles: AddRectFilled samples the font atlas white pixel (PC backend.cpp).
+// PlSharedFont's atlas often has no usable white texel, so bind a 1x1 white texture
+// and draw through ImGui_ImplOpenGL3 — the same path the visible NX Options menu uses.
+GLuint cpu_layer_white_tex = 0;
+
+// N64 rain is additive on the CFB. Capture is against black RDRAM (copyToRDRAM=0);
+// a typical drop is only 1/31, so ONE,ONE of that value is a faint lighten, not
+// an opaque white replace.
+void cpu_layer_set_additive(const ImDrawList *, const ImDrawCmd *) {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
+
+bool ensure_cpu_layer_white_tex() {
+    if (cpu_layer_white_tex != 0) {
+        return true;
+    }
+    const unsigned char px[4] = {255, 255, 255, 255};
+    glGenTextures(1, &cpu_layer_white_tex);
+    glBindTexture(GL_TEXTURE_2D, cpu_layer_white_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    nx_log("cpu-layer: white texel id=%u", cpu_layer_white_tex);
+    return cpu_layer_white_tex != 0;
+}
+
+void draw_cpu_layer_imgui() {
+    std::vector<jfg::CpuLayerQuad> quads;
+    if (!jfg::cpu_layer_collect(&quads) || quads.empty()) {
+        jfg::cpu_layer_trace_drawn(false);
+        return;
+    }
+    if (!ensure_cpu_layer_white_tex()) {
+        jfg::cpu_layer_trace_drawn(false);
+        return;
+    }
+    ImDrawList *list = ImGui::GetBackgroundDrawList();
+    list->PushTextureID(static_cast<ImTextureID>(cpu_layer_white_tex));
+    list->AddCallback(cpu_layer_set_additive, nullptr);
+    for (const jfg::CpuLayerQuad &q : quads) {
+        if (q.r <= 0.0f && q.g <= 0.0f && q.b <= 0.0f) {
+            continue;
+        }
+        ImU32 col;
+        if (q.still) {
+            // Tawfret rain, every rainy scene: forest/path hue (level 118,
+            // cyan-azure ~200°, additive R:G:B 0.27:0.74:1) at cemetery
+            // transparency (level 242, peak additive ΔB ≈ 22/255). Capture
+            // vs black RDRAM changes hue and intensity per shot; lock both.
+            constexpr float hue_r = 0.27f;
+            constexpr float hue_g = 0.74f;
+            constexpr float hue_b = 1.00f;
+            constexpr float strength = 22.0f / 255.0f;
+            col = IM_COL32(static_cast<int>(hue_r * strength * 255.0f + 0.5f),
+                           static_cast<int>(hue_g * strength * 255.0f + 0.5f),
+                           static_cast<int>(hue_b * strength * 255.0f + 0.5f), 255);
+        } else {
+            constexpr float k = 6.0f;
+            col = IM_COL32(static_cast<int>(std::min(1.0f, q.r * k) * 255.0f + 0.5f),
+                           static_cast<int>(std::min(1.0f, q.g * k) * 255.0f + 0.5f),
+                           static_cast<int>(std::min(1.0f, q.b * k) * 255.0f + 0.5f), 255);
+        }
+        list->AddRectFilled(ImVec2(q.x0, q.y0), ImVec2(q.x1, q.y1), col);
+    }
+    list->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+    list->PopTextureID();
+    jfg::cpu_layer_trace_drawn(true);
+}
+
 // GLideN64 keeps its own GL state cache: everything the ImGui backend does not restore itself is
 // put back here, so the next emulated frame finds GL exactly as it left it.
 void render(int width, int height, uint64_t now) {
@@ -1162,12 +1238,11 @@ void render(int width, int height, uint64_t now) {
     last_frame_ms = now;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
+    if (jfg_renderer_adds_frames() != 0) {
+        draw_cpu_layer_imgui();
+    }
     if (is_open) {
         draw_menu(io.DisplaySize.x, io.DisplaySize.y);
-    }
-    if (jfg_renderer_adds_frames() != 0) {
-        const bool drawn = jfg::cpu_layer_build(ImGui::GetBackgroundDrawList());
-        jfg::cpu_layer_trace_drawn(drawn);
     }
     if (nx::get(Setting::ShowFps) != 0) {
         draw_fps();
@@ -1189,8 +1264,16 @@ void jfgnx_menu_on_swap(int width, int height) {
     count_frame(now);
     update_input(now);
     const bool cpu_layer = jfg_renderer_adds_frames() != 0;
-    if (!is_open && nx::get(Setting::ShowFps) == 0 && !cpu_layer) {
+    const bool ui = is_open || nx::get(Setting::ShowFps) != 0;
+    if (!ui && !cpu_layer) {
         return;
+    }
+    // GLideN64's first swap is _initStates, before rain exists. Don't start ImGui there.
+    if (!ui && cpu_layer) {
+        std::vector<jfg::CpuLayerQuad> probe;
+        if (!jfg::cpu_layer_collect(&probe) || probe.empty()) {
+            return;
+        }
     }
     if (imgui_state == ImGuiState::NotStarted) {
         imgui_state = start_imgui() ? ImGuiState::Ready : ImGuiState::Failed;
