@@ -244,6 +244,14 @@ extern "C" void jfg_hud_weapon_panel(uint8_t* rdram_, recomp_context*) {
     if (g_block == 0) g_block = g_depth;
 }
 
+// Overlay 14's weapon strip draws the owned weapons through currentobjects[0] but only
+// writes item, scale and y. The 32px SETSCISSOR is centred on object 4's x, so object 0
+// has to sit there or the miniatures fall outside the scissor (and vanish in 16:9).
+extern "C" void jfg_hud_weapon_strip_x(uint8_t* rdram_, recomp_context*) {
+    g_rdram = rdram_;
+    wr32(ADDR_currentobjects + 0x0C, rd32(ADDR_currentobjects + 4 * FRONT_OBJECT_SIZE + 0x0C));
+}
+
 // Entries of func_overlay_14_00000220 (the target's panel, drawn where the target is on screen) and _00000074 (the
 // arrow at either side of the screen): not the HUD's left; their pieces still take their own side.
 extern "C" void jfg_hud_middle(uint8_t* rdram_, recomp_context*) {
@@ -423,7 +431,10 @@ bool jfg_weapon_hud_event(uint8_t* rdram, recomp_context* ctx); // jfg_weapon_hu
 void jfg_weapon_hud_icons(uint8_t* rdram, recomp_context* ctx);
 JFG_WRAP(func_overlay_14_0000292C_1F10284) {
     jfg::jfg_hud_weapon_panel(rdram, ctx);
-    if (jfg_weapon_hud_event(rdram, ctx)) func_overlay_14_0000292C_1F10284_orig(rdram, ctx);
+    if (jfg_weapon_hud_event(rdram, ctx)) {
+        jfg::jfg_hud_weapon_strip_x(rdram, ctx);
+        func_overlay_14_0000292C_1F10284_orig(rdram, ctx);
+    }
     jfg_weapon_hud_icons(rdram, ctx);
     jfg::jfg_hud_pop(rdram, ctx);
 }

@@ -29,6 +29,8 @@
 #            OnDmaOffsets on gSPSetDMAOffsets (current bone buffer)
 #   RSP.cpp: RT64EX_OnCommand / OnProcessDList
 #   GraphicsDrawer: _maxYKnown so pass 2 does not walk every triangle for height
+#   GraphicsDrawer: aAdjust43 squeezes tight HUD scissors (JFG weapon strip) with
+#          the sprites; full-screen scissors stay wide for 16:9 3D
 #
 # Excluded (Goemon 16:9 / gEX MATRIXGROUP / CI-BG):
 #   DepthBuffer 4/3, GraphicsDrawer AdjustRect, gSP gSPMatrix/viewport/projection,
@@ -416,7 +418,21 @@ diff --git a/src/GraphicsDrawer.cpp b/src/GraphicsDrawer.cpp
 index 9f7796ff..9cb261c4 100644
 --- a/src/GraphicsDrawer.cpp
 +++ b/src/GraphicsDrawer.cpp
-@@ -846,6 +846,19 @@ void GraphicsDrawer::_prepareDrawTriangle(DrawingState _drawingState)
+@@ -216,7 +216,12 @@ void GraphicsDrawer::updateScissor(FrameBuffer * _pBuffer) const
+ 		SY1 *= 512.0f / SX1;
+ 	}
+
+-	if (_needAdjustCoordinate(wnd))
++	// aAdjust43 squeezes 3D/HUD vertices toward the 4:3 centre. Full-screen scissors stay
++	// unadjusted so the extra 16:9 world is visible; a tight HUD scissor (JFG's ~32px weapon
++	// strip) must squeeze with the sprites or GLideN64 clips them.
++	if (_needAdjustCoordinate(wnd) ||
++		(wnd.isAdjustScreen() && (gDP.colorImage.width > VI.width * 98 / 100) &&
++		 (SX1 - SX0) > 0.0f && (SX1 - SX0) < VI.width * 9 / 10))
+ 		_adjustScissorX(SX0, SX1, wnd.getAdjustScale());
+ 
+ 	gfxContext.setScissor(roundup(SX0, scaleX), roundup(SY0, scaleY),
+@@ -846,6 +851,19 @@ void GraphicsDrawer::_prepareDrawTriangle(DrawingState _drawingState)
  	m_modifyVertices = 0;
  }
  
@@ -436,7 +452,7 @@ index 9f7796ff..9cb261c4 100644
  bool GraphicsDrawer::_canDraw() const
  {
  	return config.frameBufferEmulation.enable == 0 || frameBufferList().getCurrent() != nullptr;
-@@ -877,7 +890,7 @@ void GraphicsDrawer::drawTriangles()
+@@ -877,7 +895,7 @@ void GraphicsDrawer::drawTriangles()
  			maxY = renderAndDrawTriangles(triangles.vertices.data(), triangles.elements.data(), triangles.num, m_bFlatColors, m_statistics);
  		} else {
  			gfxContext.drawTriangles(triParams);
@@ -445,7 +461,7 @@ index 9f7796ff..9cb261c4 100644
  		}
  		frameBufferList().setBufferChanged(maxY);
  		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
-@@ -975,7 +988,7 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
+@@ -975,7 +993,7 @@ void GraphicsDrawer::drawDMATriangles(u32 _numVtx)
  		}
  		else {
  			gfxContext.drawTriangles(triParams);
