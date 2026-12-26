@@ -51,8 +51,7 @@ bool g_port_warped = false;    // the port warped in from outside gameplay since
 // The levels holding the game's boss setup object: a save never lands mid-fight, and the save due when one is entered
 // is made in the next level. boss_control_active covers anything else fought with a boss control (a mod's level).
 bool in_boss_fight() {
-    const int level = (int16_t)rd16(ADDR_currentLevel);
-    return level == 181 || level == 195 || level == 210 || level == 233 || level == 386 || boss_control_active();
+    return in_boss_level() || boss_control_active();
 }
 
 // The save file the game is played from, or a negative reason when a save now would not be one a player could make.

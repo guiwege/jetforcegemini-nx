@@ -58,6 +58,12 @@ uint32_t g_tick_count = 0;     // jfg_camera_controls calls
 uint32_t g_boss_seen_tick = 0; // g_tick_count when the boss control last ran
 bool boss_control_active() { return g_boss_seen_tick != 0 && g_tick_count - g_boss_seen_tick <= 2; }
 
+// Goldwood slug (181), Lurg (195), Ichor (210), Cerulean (233), Mizar (386). Same list as auto-save.
+bool in_boss_level() {
+    const int level = (int16_t)rd16(ADDR_currentLevel);
+    return level == 181 || level == 195 || level == 210 || level == 233 || level == 386;
+}
+
 bool dual_stick_wanted() {
     static const bool env = std::getenv("JFG_DUAL_STICK") != nullptr; // for tests
     return g.dual_stick || g.mouse_keyboard || env;
@@ -921,6 +927,9 @@ void jfg_camera_controls(recomp_context* ctx) {
         return;
     }
     if (boss_control_active()) { boss_controls(obj, pad, aiming); g_cam.was_aiming = false; return; }
+    // Dual-stick orbit is off on stock boss arenas even for the tick before girl/boy/dogBossControl
+    // sets g_boss_seen_tick (and if that overlay never runs). Juno already takes the branch above.
+    if (in_boss_level()) { g_cam.was_aiming = false; return; }
     const uint32_t cam = ADDR_cameraActorArray + Camera::Size * (rd32(ADDR_cameraNo) & 3u);
     const float game_heading = -angle_from_s16(Camera::Yaw::get(cam)); // where the game's own camera looks
 

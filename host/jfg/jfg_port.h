@@ -140,6 +140,7 @@ extern float g_mouse_cam_x, g_mouse_cam_y; // mouse this tick, in radians of cam
 extern float g_sign_move, g_sign_cam;      // handedness of the stick and the camera
 extern uint32_t g_tick_count;              // jfg_camera_controls calls
 bool boss_control_active();
+bool in_boss_level();                      // stock boss arenas (181/195/210/233/386), even before boss control runs
 bool control_mods_blocked();               // cutscene or Floyd mission: the control and camera options are off
 void jfg_camera_controls(recomp_context* ctx); // game thread, right after joyRead (jfg_after_joy)
 void character_select_confirm();               // lock the facing hero on A in the treadmill rooms (jfg_controls.cpp)

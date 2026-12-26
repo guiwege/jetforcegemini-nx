@@ -73,6 +73,7 @@ constexpr uint32_t ADDR_cloneTaskActive = 0x800A35E8, ADDR_refractTaskActive = 0
 constexpr uint32_t ADDR_spTimeoutCount   = 0x800A38C0; // s32, __scHandleRetrace while curRSPTask; dump at >= 11
 constexpr uint32_t ADDR_dpTimeoutCount   = 0x800A38C4; // s32, __scHandleRetrace while curRDPTask; dump at >= 11
 constexpr uint32_t ADDR_sResolutionIndex     = 0x800FECA8; // s8, bit 0 = letterboxed ("widescreen") VI mode
+constexpr uint32_t ADDR_sBlackScreenTimer    = 0x800FECA9; // s8, viFrameSync counts down then osViBlack(0)
 constexpr uint32_t ADDR_pauseMode = 0x800FD7BD;          // s8, what mainGetPauseMode() returns
 constexpr uint32_t ADDR_frontEndMode = 0x800A51B0;       // u8, frontSetMode()'s screen; 17 = the planet map
 constexpr uint8_t FRONT_MODE_MAP = 17;

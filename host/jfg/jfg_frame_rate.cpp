@@ -626,6 +626,48 @@ void frame_step_hold(recomp_context* ctx) {
 }
 }
 
+namespace {
+// Same countdown as viFrameSync (src/gameVi.c): osViBlack(0) only when the timer hits 0 this tick.
+void countdown_black_screen_timer(recomp_context* ctx) {
+    const uint8_t black = rd8(ADDR_sBlackScreenTimer);
+    if (black == 0) return;
+    wr8(ADDR_sBlackScreenTimer, (uint8_t)(black - 1));
+    if (black == 1) call_game(osViBlack_recomp, ctx, { 0 });
+}
+
+// GLideN64 presents a cleared frame while VI_STATE_BLACK (H_START=0). Vela's Goldwood slug intro faded
+// to black (~1 s RDP, then max=0) and stayed there while fight audio kept going; Juno's run of the same
+// fight unblacks via sBlackScreenTimer. Do not touch the timer or dAngle. After objects, before swap.
+void unblack_stuck_boss(recomp_context* ctx) {
+    static int stuck = 0;
+    static int16_t stuck_level = -1;
+    const int16_t level = (int16_t)rd16(ADDR_currentLevel);
+    const int16_t next = (int16_t)rd16(ADDR_nextLevel);
+    if (level != stuck_level) {
+        stuck_level = level;
+        stuck = 0;
+    }
+    const bool arena = in_boss_level() || boss_control_active();
+    // Sequence intros (letterboxed / "Seq") are not 181 yet; stay out of those so a
+    // same-tick osViBlack(1) at the end of the fade is not undone. in_boss_level still
+    // allows the Goldwood slug arena if that level's own table bit is letterboxed.
+    if (rd8(ADDR_sBlackScreenTimer) != 0 || !arena || level != next || rd32(ADDR_mainGameMode) != 0 ||
+        (in_cutscene() && !in_boss_level())) {
+        stuck = 0;
+        return;
+    }
+    const int delay = game_frame_rate() >= 1 ? 90 : 45; // ~1.5 s at either rate
+    if (++stuck < delay) return;
+    call_game(osViBlack_recomp, ctx, { 0 });
+#ifdef __SWITCH__
+    if (stuck == delay) {
+        nx_log("osViBlack(0) failsafe level=%d char=%d (sBlackScreenTimer stayed 0)",
+               (int)level, (int)(int16_t)rd16(ADDR_currentCharacter));
+    }
+#endif
+}
+} // namespace
+
 // Entry of viFrameSync(mesg). Returns 1 when the call has been handled here (skip in progress).
 // Frame pacing log (JFG_DEBUG_PACING=1): per tick, how long the tick took up to viFrameSync and in viFrameSync.
 std::chrono::steady_clock::time_point g_pace_tick_start, g_pace_sync_start;
@@ -639,12 +681,9 @@ extern "C" int jfg_vi_skip(uint8_t* rdram_, recomp_context* ctx) {
         // retrace, so a tick has always seen one retrace by the time it gets here; that extra wait made every tick two
         // retraces long. Same steps as viFrameSync (src/gameVi.c) without it: wait until at least one retrace has
         // passed since the last tick, swap, and report how many passed (the time the next tick simulates).
-        constexpr uint32_t ADDR_sBlackScreenTimer = 0x800FECA9, ADDR_gSkipVideoDeltaAdjust = 0x800FECAD, ADDR_gVideoMesgQueue = 0x800FEB80;
-        const uint8_t black = rd8(ADDR_sBlackScreenTimer);
-        if (black != 0) {
-            wr8(ADDR_sBlackScreenTimer, (uint8_t)(black - 1));
-            if (black == 1) call_game(osViBlack_recomp, ctx, { 0 });
-        }
+        constexpr uint32_t ADDR_gSkipVideoDeltaAdjust = 0x800FECAD, ADDR_gVideoMesgQueue = 0x800FEB80;
+        countdown_black_screen_timer(ctx);
+        unblack_stuck_boss(ctx);
         if ((int32_t)ctx->r4 != 8) call_game(fb_swap, ctx, {}); // MESG_SKIP_BUFFER_SWAP
         uint32_t frames = 0;
         while ((int32_t)call_game(osRecvMesg_recomp, ctx, { ADDR_gVideoMesgQueue, 0, 0 /* NOBLOCK */ }) != -1) frames++;
@@ -659,12 +698,17 @@ extern "C" int jfg_vi_skip(uint8_t* rdram_, recomp_context* ctx) {
         ctx->r2 = frames;
         return 1;
     }
-    if (!g.skipping) return 0;
+    if (!g.skipping) {
+        unblack_stuck_boss(ctx); // 30 fps: orig viFrameSync still owns the timer
+        return 0;
+    }
     if (g_audio_catch_up) { // run the real viFrameSync once: it blocks until a video frame has passed
         g_audio_catch_up = false;
         g_skip_real_frames++;
         return 0;
     }
+    countdown_black_screen_timer(ctx);
+    unblack_stuck_boss(ctx);
     if ((uint32_t)ctx->r4 != 0xFFFFFFFFu) call_game(fb_swap, ctx, {}); // as viFrameSync: unless MESG_SKIP_BUFFER_SWAP
     call_game(osViSwapBuffer_recomp, ctx, { rd32(ADDR_otherScreen) });
     ctx->r2 = 6;
